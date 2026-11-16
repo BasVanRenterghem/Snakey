@@ -322,75 +322,79 @@ paletteloop:
  	; get the screen to render
  	jsr ppu_wait_update
 
+
+
+	;Initialise direction
+	lda #PAD_L
+	sta direction
+
+
+
  mainloop:
  	; skip reading controls if and change has not been drawn
  	lda nmi_ready
  	cmp #0
  	bne mainloop
+
  	; read the gamepad
  	jsr gamepad_poll
 
- 	; now move the snake if left or right pressed
- 	lda gamepad
- 	and #PAD_L
- 	beq NOT_GAMEPAD_LEFT
- 		; gamepad has been pressed left
-		lda #PAD_L;
-		sta direction;
-;  		lda oam + 3 ; get current X
-;  		cmp #0
-;  		beq NOT_GAMEPAD_LEFT
-;  		sec
-;  		sbc #1
-;  		sta oam + 3 ; change X to the left
-NOT_GAMEPAD_LEFT:
- 	lda gamepad
- 	and #PAD_R
- 	beq NOT_GAMEPAD_RIGHT
-;  		; gamepad has been pressed right
-		lda #PAD_R;
-		sta direction;
-;  		lda oam + 3 ; get current X
-;  		cmp #248
-;  		beq NOT_GAMEPAD_RIGHT
-;  		clc
-;  		adc #1
-;  		sta oam + 3 ; change X to the left
-NOT_GAMEPAD_RIGHT:
- ;code added to allow up and down movement
-	lda gamepad
-	and #PAD_U
-	beq NOT_GAMEPAD_UP
-; 		;gamepad has been pressed up
-		lda #PAD_U;
-		sta direction;
-; 		lda oam ; get current Y
-; 		cmp #0
-; 		beq NOT_GAMEPAD_UP
-; 		sec
-; 		sbc #1
-; 		sta oam
-NOT_GAMEPAD_UP:
-	lda gamepad
-	and #PAD_D
-	beq NOT_GAMEPAD_DOWN
-; 		;gamepad has been pressed down
-		lda #PAD_D;
-		sta direction;
-; 		lda oam
-; 		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-; 		beq NOT_GAMEPAD_DOWN
-; 		clc
-; 		adc #1
-; 		sta oam
-NOT_GAMEPAD_DOWN:
- 	
- 	; ensure our changes are rendered
+	; Check the control inputs
+	jsr control_check
+
+	; Handle the snake movement
 	jsr movement
+
+
+ 	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
- 	jmp mainloop
+	jmp mainloop
 .endproc
+
+
+;*****************************************************************
+; Handle the direction for each of the controls
+;*****************************************************************
+
+.segment "CODE"
+.proc control_check
+
+CONTROL_CHECK_LEFT:
+ 	lda gamepad
+ 	and #PAD_L
+ 	beq CONTROL_CHECK_RIGHT
+		lda #PAD_L;
+		sta direction;
+
+CONTROL_CHECK_RIGHT:
+ 	lda gamepad
+ 	and #PAD_R
+ 	beq CONTROL_CHECK_UP
+		lda #PAD_R;
+		sta direction;
+
+CONTROL_CHECK_UP:
+	lda gamepad
+	and #PAD_U
+	beq CONTROL_CHECK_DOWN
+		lda #PAD_U;
+		sta direction;
+
+CONTROL_CHECK_DOWN:
+	lda gamepad
+	and #PAD_D
+	beq END_CONTROL_CHECK
+		lda #PAD_D;
+		sta direction;
+
+
+END_CONTROL_CHECK:
+ 	rts
+.endproc
+
+
+
 
 .segment "CODE"
 .proc clear_nametable
@@ -456,49 +460,51 @@ loop:
 
 .segment "CODE"
 .proc movement
-  sta direction
+
+CHECK_MOVE_LEFT:
+  lda direction
  	and #PAD_L
- 	bne NOT_LEFT_MOVE
+ 	beq CHECK_MOVE_RIGHT
  		; direction is set to left:
  		lda oam + 3 ; get current X
  		cmp #0
- 		beq NOT_LEFT_MOVE
+ 		beq RETURN
  		sec
  		sbc #1
  		sta oam + 3 ; change X to the left
-		rts
+		jmp RETURN
 
-NOT_LEFT_MOVE:
+CHECK_MOVE_RIGHT:
  	lda direction
  	and #PAD_R
- 	bne NOT_RIGHT_MOVE
+ 	beq CHECK_MOVE_UP
  		; direction is set to right:
  		lda oam + 3 ; get current X
  		cmp #248
- 		beq NOT_RIGHT_MOVE
+ 		beq RETURN
  		clc
  		adc #1
  		sta oam + 3 ; change X to the left
-		rts
+		jmp RETURN
 
-NOT_RIGHT_MOVE:
+CHECK_MOVE_UP:
  ;code added to allow up and down movement
 	lda direction
 	and #PAD_U
-	bne NOT_UP_MOVE
+	beq CHECK_MOVE_DOWN
 		; direction is set to up:
 		lda oam ; get current Y
 		cmp #0
-		beq NOT_UP_MOVE
+		beq RETURN
 		sec
 		sbc #1
 		sta oam
-		rts
+		jmp RETURN
 
-NOT_UP_MOVE:
+CHECK_MOVE_DOWN:
 	lda direction
 	and #PAD_D
-	bne RETURN
+	beq RETURN
 		; direction is set to down:
 		lda oam
 		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
@@ -506,7 +512,7 @@ NOT_UP_MOVE:
 		clc
 		adc #1
 		sta oam
-		rts
+		jmp RETURN
 
 RETURN:	
  	rts
