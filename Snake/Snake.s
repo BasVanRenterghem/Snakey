@@ -75,7 +75,9 @@ nmi_ready:		.res 1 ; set to 1 to push a PPU frame update,
 					   ;        2 to turn rendering off next NMI
 gamepad:		.res 1 ; stores the current gamepad values
 
-acceptUP:		.res 1 ; prevent constant change
+lastButtonPressed:		.res 1 ; get last button pressed :right, left, down up, unused, unused, unused, unused
+
+direction: .res 1; current snake direction: right, left, down up, unused, unused, unused, unused
 
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
@@ -274,6 +276,10 @@ paletteloop:
 
  	; clear 1st name table
  	jsr clear_nametable
+  
+  ; give direction a start value of going right 
+  lda #10000000
+  sta direction
 
  	; draw some text on the screen
  ;	lda PPU_STATUS ; reset address latch
@@ -326,6 +332,7 @@ paletteloop:
  	lda nmi_ready
  	cmp #0
  	bne mainloop
+  jsr movement
  	; read the gamepad
  	jsr gamepad_poll
 
@@ -334,48 +341,36 @@ paletteloop:
  	and #PAD_L
  	beq NOT_GAMEPAD_LEFT
  		; gamepad has been pressed left
- 		lda oam + 3 ; get current X
- 		cmp #0
- 		beq NOT_GAMEPAD_LEFT
- 		sec
- 		sbc #1
- 		sta oam + 3 ; change X to the left
+    lda #PAD_L;
+    sta direction;
+ 		
+
 NOT_GAMEPAD_LEFT:
  	lda gamepad
  	and #PAD_R
  	beq NOT_GAMEPAD_RIGHT
  		; gamepad has been pressed right
- 		lda oam + 3 ; get current X
- 		cmp #248
- 		beq NOT_GAMEPAD_RIGHT
- 		clc
- 		adc #1
- 		sta oam + 3 ; change X to the left
+ 		lda #PAD_R;
+    sta direction;
+
 NOT_GAMEPAD_RIGHT:
  ;code added to allow up and down movement
 	lda gamepad
 	and #PAD_U
 	beq NOT_GAMEPAD_UP
 		;gamepad has been pressed up
-		lda oam ; get current Y
-		cmp #0
-		beq NOT_GAMEPAD_UP
-		sec
-		sbc #1
-		sta oam
+		lda #PAD_U;
+    sta direction;
+
 NOT_GAMEPAD_UP:
 	lda gamepad
 	and #PAD_D
 	beq NOT_GAMEPAD_DOWN
 		;gamepad has been pressed down
-		lda oam
-		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-		beq NOT_GAMEPAD_DOWN
-		clc
-		adc #1
-		sta oam
+		lda #PAD_D;
+    sta direction;
+
 NOT_GAMEPAD_DOWN:
- 	
  	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
@@ -438,6 +433,72 @@ loop:
 	dex
 	bne loop
 	sta gamepad
+	rts
+.endproc
+
+
+
+;*****************************************************************
+; movement: it moves the snake according to the "direction" variable.
+;*****************************************************************
+
+.segment "CODE"
+.proc movement
+movement:
+  sta direction
+ 	and #PAD_L
+ 	beq NOT_LEFT_MOVE
+ 		; direction is set to left:
+ 		lda oam + 3 ; get current X
+ 		cmp #0
+ 		beq NOT_LEFT_MOVE
+ 		sec
+ 		sbc #1
+ 		sta oam + 3 ; change X to the left
+
+NOT_LEFT_MOVE:
+ 	lda direction
+ 	and #PAD_R
+ 	beq NOT_RIGHT_MOVE
+ 		; direction is set to right:
+ 		lda oam + 3 ; get current X
+ 		cmp #248
+ 		beq NOT_RIGHT_MOVE
+ 		clc
+ 		adc #1
+ 		sta oam + 3 ; change X to the left
+
+NOT_RIGHT_MOVE:
+ ;code added to allow up and down movement
+	lda direction
+	and #PAD_U
+	beq NOT_UP_MOVE
+		; direction is set to up:
+		lda oam ; get current Y
+		cmp #0
+		beq NOT_UP_MOVE
+		sec
+		sbc #1
+		sta oam
+
+NOT_UP_MOVE:
+	lda direction
+	and #PAD_D
+	beq NOT_DOWN_MOVE
+		; direction is set to down:
+		lda oam
+		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
+		beq NOT_DOWN_MOVE:
+		clc
+		adc #1
+		sta oam
+
+NOT_DOWN_MOVE:
+ 	; ensure our changes are rendered
+ 	lda #1
+ 	sta nmi_ready
+ 	jmp mainloop
+	
 	rts
 .endproc
 
