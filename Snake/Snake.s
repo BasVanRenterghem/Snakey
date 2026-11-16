@@ -231,6 +231,14 @@ loop:
 	cpx #32
 	bcc loop
 
+	;resetting to make sure we work with no offset
+	lda PPU_STATUS          ; reset the write latch
+	lda #%10001000          ; ensure NMI on, base nametable = $2000
+	sta PPU_CONTROL         
+	lda #0                  
+	sta PPU_VRAM_ADDRESS1   
+	sta PPU_VRAM_ADDRESS1   
+
 	; enable rendering
 	lda #%00011110
 	sta PPU_MASK
@@ -275,22 +283,17 @@ paletteloop:
  	; clear 1st name table
  	jsr clear_nametable
 
- 	; draw some text on the screen
- ;	lda PPU_STATUS ; reset address latch
- ;	lda #$20 ; set PPU address to $208A (Row = 4, Column = 10)
- ;	sta PPU_VRAM_ADDRESS2
- ;	lda #$88
- ;	sta PPU_VRAM_ADDRESS2
+ 	; initialise background
+ 	lda PPU_STATUS ; reset address latch
+ 	lda #$20 ; set PPU address to $208A (Row = 4, Column = 10)
+ 	sta PPU_VRAM_ADDRESS2
+ 	lda #$00
+ 	sta PPU_VRAM_ADDRESS2
 
- ;	ldx #0
-;textloop:
-;	lda welcome_txt, x
-;	sta PPU_VRAM_IO
-;	inx
-;	cmp #0
-;	beq :+
-;	jmp textloop
- ;	:
+	lda #$2
+	STA $2007
+	lda #$2
+	STA $2007
 
  	; initialise snake head sprite on the screen
  	lda #180
