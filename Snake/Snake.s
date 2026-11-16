@@ -361,32 +361,44 @@ paletteloop:
 .proc control_check
 
 CONTROL_CHECK_LEFT:
- 	lda gamepad
- 	and #PAD_L
- 	beq CONTROL_CHECK_RIGHT
-		lda #PAD_L;
-		sta direction;
+	lda direction
+	and #PAD_R
+	bne CONTROL_CHECK_RIGHT
+	 	lda gamepad
+	 	and #PAD_L
+	 	beq CONTROL_CHECK_RIGHT
+			lda #PAD_L;
+			sta direction;
 
 CONTROL_CHECK_RIGHT:
- 	lda gamepad
- 	and #PAD_R
- 	beq CONTROL_CHECK_UP
-		lda #PAD_R;
-		sta direction;
+	lda direction
+	and #PAD_L
+	bne CONTROL_CHECK_UP
+ 		lda gamepad
+ 		and #PAD_R
+ 		beq CONTROL_CHECK_UP
+			lda #PAD_R;
+			sta direction;
 
 CONTROL_CHECK_UP:
-	lda gamepad
-	and #PAD_U
-	beq CONTROL_CHECK_DOWN
-		lda #PAD_U;
-		sta direction;
+	lda direction
+	and #PAD_D
+	bne CONTROL_CHECK_DOWN
+ 		lda gamepad
+ 		and #PAD_U
+ 		beq CONTROL_CHECK_DOWN
+			lda #PAD_U;
+			sta direction;
 
 CONTROL_CHECK_DOWN:
-	lda gamepad
-	and #PAD_D
-	beq END_CONTROL_CHECK
-		lda #PAD_D;
-		sta direction;
+	lda direction
+	and #PAD_U
+	bne END_CONTROL_CHECK
+ 		lda gamepad
+ 		and #PAD_D
+ 		beq END_CONTROL_CHECK
+			lda #PAD_D;
+			sta direction;
 
 
 END_CONTROL_CHECK:
