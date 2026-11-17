@@ -591,26 +591,24 @@ init_row:
 
 .segment "CODE"
 .proc gamepad_poll
-	; strobe the gamepad to latch current button state
-	lda #1
-	sta JOYPAD1
-	lda #0
-	sta JOYPAD1
-	; read 8 bytes from the interface at $4016
-	ldx #8
-loop:
-	pha
-	lda JOYPAD1
-	; combine low two bits and store in carry bit
-	and #%00000011
-	cmp #%00000001
-	pla
-	; rotate carry into gamepad variable
-	ror
-	dex
-	bne loop
-	sta gamepad
-	rts
+	;strobe and set a gamepad so it can stop after 8
+    lda #1
+    sta JOYPAD1
+    sta gamepad
+    lda #0
+    sta JOYPAD1
+
+poll_loop:
+	;asks next button of joypad
+    lda JOYPAD1
+	; right shifting our result into the carry
+    lsr a
+	; rotating the carry out into gamepad
+    rol gamepad
+	; checking is carry is still 0 (cause we set gamepad up with a 1 at start, will get rol'ed into carry)
+    bcc poll_loop
+
+    rts
 .endproc
 
 ;*****************************************************************
