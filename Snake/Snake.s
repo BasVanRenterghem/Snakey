@@ -10,8 +10,8 @@ PPU_MASK = $2001 ; PPU Control Register 2 (Write)
 PPU_STATUS = $2002; PPU Status Register (Read)
 PPU_SPRRAM_ADDRESS = $2003 ; PPU SPR-RAM Address Register (Write)
 PPU_SPRRAM_IO = $2004 ; PPU SPR-RAM I/O Register (Write)
-PPU_VRAM_ADDRESS1 = $2005 ; PPU VRAM Address Register 1 (Write)
-PPU_VRAM_ADDRESS2 = $2006 ; PPU VRAM Address Register 2 (Write)
+PPU_SCROLL = $2005 ; PPU VRAM Address Register 1 (Write)
+PPU_VRAM_ADDRESS = $2006 ; PPU VRAM Address Register 2 (Write)
 PPU_VRAM_IO = $2007 ; VRAM I/O Register (Read/Write)
 SPRITE_DMA = $4014 ; Sprite DMA Register
 
@@ -71,11 +71,18 @@ INES_SRAM   = 0 ; 1 = battery backed SRAM at $6000-7FFF
 
 .segment "ZEROPAGE"
 
-nmi_ready:		.res 1 ; set to 1 to push a PPU frame update, 
-					   ;        2 to turn rendering off next NMI
-gamepad:		.res 1 ; stores the current gamepad values
+nmi_ready:				.res 1 ; set to 1 to push a PPU frame update, 
+					   		   ; 2 to turn rendering off next NMI
+
+gamepad:				.res 1 ; stores the current gamepad values
 
 acceptUP:		.res 1 ; prevent constant change
+
+grid_pointer: .res 2 ; 16-bit pointer for snake_grid loop (780cells)
+
+score_hundreds:			.res 1 ; holds score in hundreds, tens and units seperate, easier for writing, no need for thousands as capped to grid
+score_tens: 			.res 1  
+score_units:     		.res 1
 
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
@@ -90,6 +97,8 @@ oam: .res 256	; sprite OAM data
 
 .segment "BSS"
 palette: .res 32 ; current palette buffer
+
+snake_grid: .res 780 ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding) 
 
 ;*****************************************************************
 ; Some useful functions
@@ -177,7 +186,7 @@ wait_vblank2:
 	; - enable the NMI for graphical updates and jump to our main program
 	lda #%10001000
 	sta PPU_CONTROL
-	jmp main
+	jmp setup
 .endproc
 
 ;*****************************************************************
@@ -206,8 +215,8 @@ wait_vblank2:
 		ldx #0
 		stx nmi_ready
 		jmp ppu_update_end
-cont_render:
 
+cont_render:
 	; transfer sprite OAM data using DMA
 	ldx #0
 	stx PPU_SPRRAM_ADDRESS
@@ -221,8 +230,9 @@ cont_render:
 	lda PPU_STATUS
 	lda #$3F ; set PPU address to $3F00
 	ldx #0
-	sta PPU_VRAM_ADDRESS2
-	stx PPU_VRAM_ADDRESS2
+	sta PPU_VRAM_ADDRESS
+	stx PPU_VRAM_ADDRESS
+
 	ldx #0 ; transfer the 32 bytes to VRAM
 loop:
 	lda palette, x
@@ -231,13 +241,15 @@ loop:
 	cpx #32
 	bcc loop
 
-	;resetting to make sure we work with no offset
+	; restore PPU_CONTROL after palette upload
+	lda #%10001000
+	sta PPU_CONTROL
+
+	; resetting scroll to make sure we work with no offset
 	lda PPU_STATUS          ; reset the write latch
-	lda #%10001000          ; ensure NMI on, base nametable = $2000
-	sta PPU_CONTROL         
 	lda #0                  
-	sta PPU_VRAM_ADDRESS1   
-	sta PPU_VRAM_ADDRESS1   
+	sta PPU_SCROLL   ; set x offset to 0
+	sta PPU_SCROLL   ; set y offset to 0
 
 	; enable rendering
 	lda #%00011110
@@ -245,8 +257,8 @@ loop:
 	; flag PPU update complete
 	ldx #0
 	stx nmi_ready
-ppu_update_end:
 
+ppu_update_end:
 	; restore registers and return
 	pla
 	tay
@@ -265,12 +277,12 @@ irq:
 	rti
 
 ;*****************************************************************
-; Main application logic section includes the game loop
+;Setup application logic section
 ;*****************************************************************
  .segment "CODE"
- .proc main
- 	; main application - rendering is currently off
-
+ .proc setup
+	; setup, reset jumps here before jumping to mainloop
+	; main application - rendering is currently off
  	; initialize palette table
  	ldx #0
 paletteloop:
@@ -280,20 +292,20 @@ paletteloop:
 	cpx #32
 	bcc paletteloop
 
- 	; clear 1st name table
- 	jsr clear_nametable
+	; empty score
+	lda #0
+	sta score_units
+	sta score_tens
+	sta score_hundreds
 
- 	; initialise background
- 	lda PPU_STATUS ; reset address latch
- 	lda #$20 ; set PPU address to $208A (Row = 4, Column = 10)
- 	sta PPU_VRAM_ADDRESS2
- 	lda #$00
- 	sta PPU_VRAM_ADDRESS2
+	;overwrite name table 1
+	jsr background_init
 
-	lda #$2
-	STA $2007
-	lda #$2
-	STA $2007
+	; resetting scroll to make sure we work with no offset
+	lda PPU_STATUS          ; reset the write latch
+	lda #0                  
+	sta PPU_SCROLL   ; set x offset to 0
+	sta PPU_SCROLL   ; set y offset to 0
 
  	; initialise snake head sprite on the screen
  	lda #180
@@ -321,9 +333,19 @@ paletteloop:
  	lda #%00000000
  	sta oam + (1 * 4) + 2 ; set atttibutes
  	
- 	; get the screen to render
+ 	; get the screen to render first
  	jsr ppu_wait_update
 
+	;ready for mainloop
+	jmp main
+ .endproc
+
+;*****************************************************************
+; Main application logic section includes the game loop
+;*****************************************************************
+
+ .segment "CODE"
+ .proc main
  mainloop:
  	; skip reading controls if and change has not been drawn
  	lda nmi_ready
@@ -385,34 +407,181 @@ NOT_GAMEPAD_DOWN:
  	jmp mainloop
 .endproc
 
+
+;*****************************************************************
+; Score adder
+;*****************************************************************
 .segment "CODE"
-.proc clear_nametable
+.proc add_score
+	; no need for thousands as capped to grid
+	; increase by one
+	inc score_units
+
+	; compare if 10
+	lda score_units
+	cmp #10
+	bne :+	;jump out if not 10
+
+	; set to 0 if 10
+	lda #0
+	sta score_units
+
+	; add 10's
+	inc score_tens
+
+	; compare if tens is 10
+	lda score_tens
+	cmp #10
+	bne :+
+
+	; reset tens
+	lda #0
+	sta score_tens
+
+	; increase hundreds
+	inc score_hundreds
+	:
+.endproc
+
+;*****************************************************************
+; Background initialisation
+;*****************************************************************
+
+.segment "CODE"
+.proc snake_grid_init
+    lda #<snake_grid
+    sta grid_pointer
+    lda #>snake_grid
+    sta grid_pointer + 1
+
+    ldx #26
+init_row:
+    lda #1
+    ldy #0
+	init_column:
+    	sta (grid_pointer), y
+    	iny
+    	cpy #30
+    	bne init_column
+
+    clc
+    lda grid_pointer
+    adc #30
+    sta grid_pointer
+    bcc :+
+    inc grid_pointer + 1
+    :
+
+    dex
+    bne init_row
+
+    rts
+.endproc
+
+.segment "CODE"
+.proc background_init
+	jsr snake_grid_init
+
  	lda PPU_STATUS ; reset address latch
- 	lda #$20 ; set PPU address to $2000
- 	sta PPU_VRAM_ADDRESS2
- 	lda #$00
- 	sta PPU_VRAM_ADDRESS2
+  	lda #$20 ; set PPU address to $2000 (top left)
+  	sta PPU_VRAM_ADDRESS
+  	lda #$00
+  	sta PPU_VRAM_ADDRESS
 
- 	; empty nametable
- 	lda #0
- 	ldy #30 ; clear 30 rows
- 	rowloop:
- 		ldx #32 ; 32 columns
- 		columnloop:
- 			sta PPU_VRAM_IO
- 			dex
- 			bne columnloop
- 		dey
- 		bne rowloop
-
- 	; empty attribute table
- 	ldx #64 ; attribute table is 64 bytes
- 	loop:
- 		sta PPU_VRAM_IO
+	; top wall
+ 	lda #2
+ 	ldx #32 ; 32 columns
+	top_wall_loop:
+ 		STA PPU_VRAM_IO
  		dex
- 		bne loop
- 	rts
- .endproc
+  		bne top_wall_loop
+
+	lda #<snake_grid
+	sta grid_pointer
+	lda #>snake_grid
+	sta grid_pointer + 1
+
+ 	ldx #26
+ 	field_loop:
+ 		lda #2	; left wall
+ 		STA PPU_VRAM_IO	
+		
+ 		ldy #0
+ 		read_field_loop:
+			lda (grid_pointer), y
+ 			STA PPU_VRAM_IO
+
+			; check continue loop
+ 			iny
+			cpy #30
+ 			bne read_field_loop
+
+		; advance grid_pointer by 30
+		clc
+    	lda grid_pointer
+    	adc #30
+    	sta grid_pointer
+    	bcc :+
+    	inc grid_pointer + 1
+    	:
+
+		lda #2	; right wall
+ 		STA PPU_VRAM_IO
+
+ 		dex
+ 		bne field_loop
+
+	;bottom wall
+ 	lda #2
+ 	ldx #32 ; 32 columns
+ 	bottom_wall_loop:
+		STA PPU_VRAM_IO
+ 		dex
+  		bne bottom_wall_loop
+
+	ldx #0
+	score_text_loop:
+    	lda score_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp score_text_loop
+	:
+
+	; write score, should be 0
+	lda score_hundreds
+	clc
+	adc #'0'
+	sta PPU_VRAM_IO
+
+	lda score_tens
+	clc
+	adc #'0'
+	sta PPU_VRAM_IO
+
+	lda score_units
+	clc
+	adc #'0'
+	sta PPU_VRAM_IO
+
+ 	; Fill remaining score row with empty tiles to make sure it's empty
+	; + the extra row
+    lda #0
+    ldx #54
+    score_row_padding:
+        sta PPU_VRAM_IO
+        dex
+        bne score_row_padding
+
+    ; Empty attribute table
+	lda #0
+    ldx #64
+    attribute_loop:
+        sta PPU_VRAM_IO
+        dex
+        bne attribute_loop
+	rts
+.endproc
 
 ;*****************************************************************
 ; gamepad_poll: this reads the gamepad state into the variable labelled "gamepad"
@@ -458,3 +627,6 @@ default_palette:
 .byte $0F,$14,$24,$34 ; sp1 purple
 .byte $0F,$1B,$2B,$3B ; sp2 teal
 .byte $0F,$12,$22,$32 ; sp3 marine
+
+score_txt:
+.byte 'S','C','O','R', 'E', ':', ' ', 0
