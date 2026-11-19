@@ -37,6 +37,12 @@ PAD_R      = $01
 SNAKE_GRID_ROWS = 26
 SNAKE_GRID_COLUMNS = 30
 
+; bounds of grid
+SNAKE_GRID_START_X = 8
+SNAKE_GRID_END_X   = SNAKE_GRID_START_X + SNAKE_GRID_COLUMNS * 8
+SNAKE_GRID_START_Y = 7
+SNAKE_GRID_END_Y   = SNAKE_GRID_START_Y + SNAKE_GRID_ROWS * 8
+
 ; Background tile indices
 BACKGROUND_TRANSPARANT_INDEX = 0
 BACKGROUND_EMPTY_INDEX = 1
@@ -92,6 +98,8 @@ INES_SRAM   = 0 ; 1 = battery backed SRAM at $6000-7FFF
 ;*****************************************************************
 
 .segment "ZEROPAGE"
+
+temp_variable: 				.res 1 ; use for whatever if you need a temp 8bits somewhere
 
 nmi_ready:					.res 1 ; set to 1 to push a PPU frame update, 
 					   		   ; 2 to turn rendering off next NMI
@@ -360,6 +368,13 @@ paletteloop:
  	lda #%01000000 ; setting all attributes to default
  	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
 
+	; Calculate initial head grid index
+	ldx SNAKE_HEAD_SPRITE_X
+	ldy SNAKE_HEAD_SPRITE_Y
+	jsr calculate_grid_index
+	stx current_head_index
+	sty current_head_index + 1
+
  	; place our tail sprite on the screen
  	lda #180
  	sta SNAKE_TAIL_SPRITE_Y ; set Y
@@ -369,6 +384,13 @@ paletteloop:
  	sta SNAKE_TAIL_SPRITE_TILE ; set pattern + (1 * 4)
  	lda #%00000000
  	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set atttibutes
+
+	; Calculate initial tail grid index
+	ldx SNAKE_TAIL_SPRITE_X
+	ldy SNAKE_TAIL_SPRITE_Y
+	jsr calculate_grid_index
+	stx current_tail_index
+	sty current_tail_index + 1
  	
  	; get the screen to render first
  	jsr ppu_wait_update
@@ -598,12 +620,13 @@ restore_registers:
 
 ;*****************************************************************
 ; Helper function - adding to nmi_changed_tiles_indices queue
+; Input:  A = low byte index
+;         Y = high byte index
+; Output: stores to nmi_changed_tiles_indices
 ;*****************************************************************
 .segment "CODE"
 .proc add_nmi_changed_tiles_indices
-	; ONLY CALL IF
-	; register A set to the low byte index
-	; and Y to the high byte index
+	; ONLY CALL IF YOU READ ABOVE
 
     ldx nmi_changed_tiles_indices_offset
 
@@ -652,7 +675,7 @@ restore_registers:
 
 
 ;*****************************************************************
-; Background initialisation
+; Snake_grid initialisation
 ;*****************************************************************
 
 .segment "CODE"
@@ -685,6 +708,106 @@ init_row:
 
     rts
 .endproc
+
+;*****************************************************************
+; Helper function - calculate grid index from sprite coordinates
+; Input:  X = sprite X coordinate
+;         Y = sprite Y coordinate
+; Output: X = grid index low byte
+;         Y = grid index high byte
+; Uses:   grid_pointer as temporary storage
+;		  temp_variable as temporary storage
+;*****************************************************************
+.segment "CODE"
+.proc calculate_grid_index
+	; ONLY CALL IF YOU READ ABOVE
+
+	; Check X is within playable area (8–247)
+    cpx #SNAKE_GRID_START_X
+    bcc invalid_position	; Carry clear if value was lower than 8
+    cpx #SNAKE_GRID_END_X
+    bcs invalid_position	; Carry set if value was 248 or higher
+
+    ; Check Y is within playable area (7–215)
+    cpy #SNAKE_GRID_START_Y
+    bcc invalid_position
+    cpy #SNAKE_GRID_END_Y
+    bcs invalid_position
+
+    ; Calculate column
+    txa
+    sec
+    sbc #8	; Substract 8 for the initial wall
+    lsr		; 3x lsr is int divide by 8
+    lsr
+    lsr
+    pha                 ; Save column
+
+    ; Calculate row
+    tya
+    sec
+    sbc #7 ; Substract 7 for the initial wall (sprites have offset of 1 pixel on y)
+    lsr
+    lsr
+    lsr
+	tay				
+
+    ; Calculate row * 2 and save it (we'll use to substract)
+    tya ; row number into a
+    asl	; x2
+    sta temp_variable ; store in temp
+
+	; Calculate row * 32 (16-bit) (as 32 is multiple of 2)
+    tya						; original row number into a again
+    sta grid_pointer		; store in low byte
+    lda #0
+    sta grid_pointer + 1	; store 0 into high byte
+
+    asl grid_pointer		; Shift low byte left, overflow goes into Carry
+    rol grid_pointer + 1	; Shift high byte left, Carry enters bit 0
+    asl grid_pointer
+    rol grid_pointer + 1	; x4
+    asl grid_pointer
+    rol grid_pointer + 1	; x8
+    asl grid_pointer
+    rol grid_pointer + 1	; x16
+    asl grid_pointer
+    rol grid_pointer + 1	; x32
+
+	; Subtract row * 2 to get row * 30
+    sec
+    lda grid_pointer 
+    sbc temp_variable 		; substract our row * 2
+    sta grid_pointer 
+
+    lda grid_pointer + 1
+    sbc #0					; if previous substract went below 0 -> carry flag is 0 ->  substract with extra -1
+    sta grid_pointer + 1
+
+    ; Add column
+    pla						; pop our collum
+    clc
+    adc grid_pointer	
+    sta grid_pointer
+
+    lda grid_pointer + 1
+    adc #0					; if overflowed -> carry flag is 1 ->  addition with extra +1
+    sta grid_pointer + 1
+
+    ; Return 16-bit index
+    ldx grid_pointer		; low byte in x
+    ldy grid_pointer + 1	; high byte in y
+    rts
+
+invalid_position:
+    ldx #0
+    ldy #0
+    rts
+.endproc
+
+;*****************************************************************
+; Background initialisation
+;*****************************************************************
 
 .segment "CODE"
 .proc background_init
