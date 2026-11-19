@@ -106,7 +106,7 @@ current_tail_index: 		.res 2 ; the index the tail is currently on NOT INITIALISE
 
 grid_pointer: 				.res 2 ; 16-bit pointer for snake_grid memory access (780cells)
 
-nmi_changed_tiles_count: 	.res 1 ; amount of changes in one loop that need to be checked, 10 is max, needs to be checked so you cannot implement more (overflow) and reset on nmi
+nmi_changed_tiles_indices_offset: 	.res 1 ; amount of changes in one loop that need to be checked, 10 is max, needs to be checked so you cannot implement more (overflow) and reset on nmi
 
 score_hundreds:				.res 1 ; holds score in hundreds, tens and units seperate, easier for writing, no need for thousands as capped to grid
 score_tens: 				.res 1  
@@ -126,7 +126,7 @@ oam: .res 256	; sprite OAM data
 .segment "BSS"
 palette: .res 32 ; current palette buffer
 
-nmi_changed_tiles_Indices: .res 20 ; 10 16bit pointers 
+nmi_changed_tiles_indices: .res 20 ; 10 16bit pointers 
 
 snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding) 
 
@@ -330,9 +330,12 @@ paletteloop:
 
 	; initialise to 0 changed tiles
 	lda #0
-	sta nmi_changed_tiles_count
+	sta nmi_changed_tiles_indices_offset
 
-	;overwrite nametable
+	; Initialise snake_grid
+	jsr snake_grid_init
+
+	; overwrite nametable TODO needs startscreen instead
 	jsr background_init
 
 	; resetting scroll to make sure we work with no offset
@@ -594,6 +597,29 @@ restore_registers:
 .endproc
 
 ;*****************************************************************
+; Helper function - adding to nmi_changed_tiles_indices queue
+;*****************************************************************
+.segment "CODE"
+.proc add_nmi_changed_tiles_indices
+	; ONLY CALL IF
+	; register A set to the low byte index
+	; and Y to the high byte index
+
+    ldx nmi_changed_tiles_indices_offset
+
+	sta nmi_changed_tiles_indices, x ; storing low byte
+    inx ; Increasing offset
+
+	tya	; transfering the high byte into A
+    sta nmi_changed_tiles_indices, x ; storing high byte
+
+	inx ; Increasing offset again cause low and high are stored
+    stx nmi_changed_tiles_indices_offset ; storing new offset
+
+	rts
+.endproc
+
+;*****************************************************************
 ; Body Piece Placement by Head
 ;*****************************************************************
 .segment "CODE"
@@ -616,15 +642,10 @@ restore_registers:
 	ldy #0	;indirect address needs an offset even if 0
     sta (grid_pointer), y
 
-	; Add index to NMI change queue
-    ldx nmi_changed_tiles_count
-    lda current_head_index
-    sta nmi_changed_tiles_Indices, x ; storing low byte
-    inx
-    lda current_head_index + 1
-    sta nmi_changed_tiles_Indices, x ; storing high byte
-
-    inc nmi_changed_tiles_count ; Increasing tile count that needs adressing in the nmi
+	; presetting index into A and Y for subroutine
+    lda current_head_index 
+	ldy current_head_index + 1 
+	jsr add_nmi_changed_tiles_indices
 
 	rts
 .endproc
@@ -667,7 +688,6 @@ init_row:
 
 .segment "CODE"
 .proc background_init
-	jsr snake_grid_init
 
  	lda PPU_STATUS ; reset address latch
   	lda #$20 ; set PPU address to $2000 (top left)
