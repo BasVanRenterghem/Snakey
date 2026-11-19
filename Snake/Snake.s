@@ -24,14 +24,36 @@ JOYPAD1 = $4016 ; Joypad 1 (Read/Write)
 JOYPAD2 = $4017 ; Joypad 2 (Read/Write)
 
 ; Gamepad bit values
-PAD_A      = $01
-PAD_B      = $02
-PAD_SELECT = $04
-PAD_START  = $08
-PAD_U      = $10
-PAD_D      = $20
-PAD_L      = $40
-PAD_R      = $80
+PAD_A      = $80
+PAD_B      = $40
+PAD_SELECT = $20
+PAD_START  = $10
+PAD_U      = $08
+PAD_D      = $04
+PAD_L      = $02
+PAD_R      = $01
+
+; snake_field grid size
+SNAKE_GRID_ROWS = 26
+SNAKE_GRID_COLUMNS = 30
+
+; Background tile indices
+BACKGROUND_TRANSPARANT_INDEX = 0
+BACKGROUND_EMPTY_INDEX = 1
+BACKGROUND_FRUIT_INDEX = 2
+BACKGROUND_WALL_INDEX = 3
+BACKGROUND_BODY_HORIZONTAL_LR_INDEX = 4
+
+; Snake sprite (Head + Tail) OAM offsets
+SNAKE_HEAD_SPRITE_Y         = oam
+SNAKE_HEAD_SPRITE_TILE      = oam + 1
+SNAKE_HEAD_SPRITE_ATTRIBUTE = oam + 2
+SNAKE_HEAD_SPRITE_X         = oam + 3
+
+SNAKE_TAIL_SPRITE_Y         = oam + 4
+SNAKE_TAIL_SPRITE_TILE      = oam + 5
+SNAKE_TAIL_SPRITE_ATTRIBUTE = oam + 6
+SNAKE_TAIL_SPRITE_X         = oam + 7
 
 ;*****************************************************************
 ; Define NES cartridge Header
@@ -71,18 +93,24 @@ INES_SRAM   = 0 ; 1 = battery backed SRAM at $6000-7FFF
 
 .segment "ZEROPAGE"
 
-nmi_ready:				.res 1 ; set to 1 to push a PPU frame update, 
+nmi_ready:					.res 1 ; set to 1 to push a PPU frame update, 
 					   		   ; 2 to turn rendering off next NMI
 
-gamepad:				.res 1 ; stores the current gamepad values
+gamepad:					.res 1 ; stores the current gamepad values
 
-acceptUP:		.res 1 ; prevent constant change
+direction:					.res 1 ; indicator of direction
 
-grid_pointer: .res 2 ; 16-bit pointer for snake_grid loop (780cells)
+current_head_index: 		.res 2 ; the index the head is currently on
 
-score_hundreds:			.res 1 ; holds score in hundreds, tens and units seperate, easier for writing, no need for thousands as capped to grid
-score_tens: 			.res 1  
-score_units:     		.res 1
+current_tail_index: 		.res 2 ; the index the tail is currently on NOT INITIALISED YET
+
+grid_pointer: 				.res 2 ; 16-bit pointer for snake_grid memory access (780cells)
+
+nmi_changed_tiles_count: 	.res 1 ; amount of changes in one loop that need to be checked, 10 is max, needs to be checked so you cannot implement more (overflow) and reset on nmi
+
+score_hundreds:				.res 1 ; holds score in hundreds, tens and units seperate, easier for writing, no need for thousands as capped to grid
+score_tens: 				.res 1  
+score_units:     			.res 1
 
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
@@ -98,7 +126,9 @@ oam: .res 256	; sprite OAM data
 .segment "BSS"
 palette: .res 32 ; current palette buffer
 
-snake_grid: .res 780 ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding) 
+nmi_changed_tiles_Indices: .res 20 ; 10 16bit pointers 
+
+snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding) 
 
 ;*****************************************************************
 ; Some useful functions
@@ -298,7 +328,11 @@ paletteloop:
 	sta score_tens
 	sta score_hundreds
 
-	;overwrite name table 1
+	; initialise to 0 changed tiles
+	lda #0
+	sta nmi_changed_tiles_count
+
+	;overwrite nametable
 	jsr background_init
 
 	; resetting scroll to make sure we work with no offset
@@ -309,29 +343,29 @@ paletteloop:
 
  	; initialise snake head sprite on the screen
  	lda #180
- 	sta oam ; set Y
+ 	sta SNAKE_HEAD_SPRITE_Y ; set Y
  	lda #120
- 	sta oam + 3 ; set X
+ 	sta SNAKE_HEAD_SPRITE_X ; set X
  	lda #1
- 	sta oam + 1 ; set which index of sprite we are using
+ 	sta SNAKE_HEAD_SPRITE_TILE ; set which index of sprite we are using
 	;settign any to 1 will do -> 
 	;bit 7: flip vertically
 	;bit 6: flip horizontal
 	;bit 5: behind background
 	;bit 2-4: unused
 	;bit 0+1: which pallete 00,01,10 or 11, 
- 	lda #%00000000 ; setting all attributes to default
- 	sta oam + 2 ; set attributes
+ 	lda #%01000000 ; setting all attributes to default
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
 
  	; place our tail sprite on the screen
  	lda #180
- 	sta oam + (1 * 4) ; set Y
+ 	sta SNAKE_TAIL_SPRITE_Y ; set Y
 	lda #128
- 	sta oam + (1 * 4) + 3 ; set X
+ 	sta SNAKE_TAIL_SPRITE_X ; set X
  	lda #2
- 	sta oam + (1 * 4) + 1 ; set pattern + (1 * 4)
+ 	sta SNAKE_TAIL_SPRITE_TILE ; set pattern + (1 * 4)
  	lda #%00000000
- 	sta oam + (1 * 4) + 2 ; set atttibutes
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set atttibutes
  	
  	; get the screen to render first
  	jsr ppu_wait_update
@@ -444,6 +478,159 @@ NOT_GAMEPAD_DOWN:
 .endproc
 
 ;*****************************************************************
+; head movement grid position checker
+;*****************************************************************
+
+.segment "CODE"
+.proc head_check_grid_position
+    ; Save registers
+    pha
+    txa
+    pha
+    tya
+    pha
+
+    lda direction
+    cmp #PAD_U
+    beq check_up
+    cmp #PAD_D
+    beq check_down
+    cmp #PAD_L
+    beq check_left
+    cmp #PAD_R
+    beq check_right
+
+    jmp restore_registers
+
+check_up:
+    lda SNAKE_HEAD_SPRITE_Y
+	and #%00000111 ; modulo 8, we get a result of 0-7
+    cmp #6	; with offset of rendering, y = 7 -> is actually sprite shown at 8, so if we have modulo 6 we just went up one from the center and should be considered in the cell above
+    beq add_index_up
+
+    jmp restore_registers
+
+check_down:
+    lda SNAKE_HEAD_SPRITE_Y
+	and #%00000111
+    cmp #0 ; if modulo is 0 we are 1 pixel below the center
+    beq add_index_down
+
+    jmp restore_registers
+
+check_left:
+    lda SNAKE_HEAD_SPRITE_X
+	and #%00000111
+    cmp #7
+    beq add_index_left
+
+    jmp restore_registers
+
+check_right:
+    lda SNAKE_HEAD_SPRITE_X
+	and #%00000111
+    cmp #1
+    beq add_index_right
+
+    jmp restore_registers
+
+add_index_up:
+    ; spawn body piece on previous cell
+    jsr head_spawn_body_piece
+
+    ; current_head_index -= 30
+    lda current_head_index
+    sec
+    sbc #30
+    sta current_head_index
+    lda current_head_index + 1
+    sbc #0	; if we had less than 30 in low byte -> carry was set to 0 -> substracting WITH 0 as carry -> substracts high byte with 1
+    sta current_head_index + 1
+
+    jmp restore_registers
+
+add_index_down:
+    jsr head_spawn_body_piece
+
+    ; current_head_index += 30
+    lda current_head_index
+    clc
+    adc #30
+    sta current_head_index
+    lda current_head_index + 1
+    adc #0 ; if we added more than 256 to low byte -> overflow and carry is set -> add WITH 1 as carry -> adds 1 to high byte
+    sta current_head_index + 1
+
+    jmp restore_registers
+
+add_index_left:
+    jsr head_spawn_body_piece
+
+    ; current_head_index -= 1
+    lda current_head_index ;loading in to check if zero -> zero flag gets set if zero
+	bne :+ ;if zero flag is 0, branch out
+		dec current_head_index + 1	; else decrease +1 adress also
+	:
+	dec current_head_index ; do our guaranteed substract
+
+	jmp restore_registers
+
+add_index_right:
+    jsr head_spawn_body_piece
+
+    ; current_head_index += 1
+    inc current_head_index
+	bne :+ ; if we overflowed zero flag is set. so we can branch out if we didn't overflow.
+		inc current_head_index + 1 ; else we also increase high byte
+	:
+
+restore_registers:
+    pla
+    tay
+    pla
+    tax
+    pla
+    rts
+.endproc
+
+;*****************************************************************
+; Body Piece Placement by Head
+;*****************************************************************
+.segment "CODE"
+.proc head_spawn_body_piece
+	; gets called by head_check_grid_position if the head is in a new grid index automatically
+
+    ; Calculate address of current_head_index in snake_grid by adding it together.
+    clc
+    lda #<snake_grid
+    adc current_head_index
+    sta grid_pointer
+    lda #>snake_grid
+    adc current_head_index + 1
+    sta grid_pointer + 1
+
+	; TODO logic here for spawning CORRECT body piece, currently spawning horizontal body piece place-holder
+    lda #BACKGROUND_BODY_HORIZONTAL_LR_INDEX
+
+	; spawn it into the snake_grid
+	ldy #0	;indirect address needs an offset even if 0
+    sta (grid_pointer), y
+
+	; Add index to NMI change queue
+    ldx nmi_changed_tiles_count
+    lda current_head_index
+    sta nmi_changed_tiles_Indices, x ; storing low byte
+    inx
+    lda current_head_index + 1
+    sta nmi_changed_tiles_Indices, x ; storing high byte
+
+    inc nmi_changed_tiles_count ; Increasing tile count that needs adressing in the nmi
+
+	rts
+.endproc
+
+
+;*****************************************************************
 ; Background initialisation
 ;*****************************************************************
 
@@ -454,19 +641,19 @@ NOT_GAMEPAD_DOWN:
     lda #>snake_grid
     sta grid_pointer + 1
 
-    ldx #26
+    ldx #SNAKE_GRID_ROWS
 init_row:
-    lda #1
+    lda #BACKGROUND_EMPTY_INDEX
     ldy #0
 	init_column:
     	sta (grid_pointer), y
     	iny
-    	cpy #30
+    	cpy #SNAKE_GRID_COLUMNS
     	bne init_column
 
     clc
     lda grid_pointer
-    adc #30
+    adc #SNAKE_GRID_COLUMNS
     sta grid_pointer
     bcc :+
     inc grid_pointer + 1
@@ -489,7 +676,7 @@ init_row:
   	sta PPU_VRAM_ADDRESS
 
 	; top wall
- 	lda #2
+ 	lda #BACKGROUND_WALL_INDEX
  	ldx #32 ; 32 columns
 	top_wall_loop:
  		STA PPU_VRAM_IO
@@ -501,9 +688,9 @@ init_row:
 	lda #>snake_grid
 	sta grid_pointer + 1
 
- 	ldx #26
+ 	ldx #SNAKE_GRID_ROWS
  	field_loop:
- 		lda #2	; left wall
+ 		lda #BACKGROUND_WALL_INDEX	; left wall
  		STA PPU_VRAM_IO	
 		
  		ldy #0
@@ -513,26 +700,26 @@ init_row:
 
 			; check continue loop
  			iny
-			cpy #30
+			cpy #SNAKE_GRID_COLUMNS
  			bne read_field_loop
 
 		; advance grid_pointer by 30
 		clc
     	lda grid_pointer
-    	adc #30
+    	adc #SNAKE_GRID_COLUMNS
     	sta grid_pointer
     	bcc :+
     	inc grid_pointer + 1
     	:
 
-		lda #2	; right wall
+		lda #BACKGROUND_WALL_INDEX	; right wall
  		STA PPU_VRAM_IO
 
  		dex
  		bne field_loop
 
 	;bottom wall
- 	lda #2
+ 	lda #BACKGROUND_WALL_INDEX
  	ldx #32 ; 32 columns
  	bottom_wall_loop:
 		STA PPU_VRAM_IO
@@ -548,7 +735,7 @@ init_row:
     	jmp score_text_loop
 	:
 
-	; write score, should be 0
+	; write score, should be 000
 	lda score_hundreds
 	clc
 	adc #'0'
@@ -566,7 +753,7 @@ init_row:
 
  	; Fill remaining score row with empty tiles to make sure it's empty
 	; + the extra row
-    lda #0
+    lda #BACKGROUND_TRANSPARANT_INDEX
     ldx #54
     score_row_padding:
         sta PPU_VRAM_IO
@@ -595,7 +782,7 @@ init_row:
     lda #1
     sta JOYPAD1
     sta gamepad
-    lda #0
+    lsr a
     sta JOYPAD1
 
 poll_loop:
