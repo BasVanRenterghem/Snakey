@@ -43,27 +43,27 @@ SNAKE_TAIL_START_POS_X = 136
 SNAKE_GRID_ROWS = 26
 SNAKE_GRID_COLUMNS = 30
 
-; Grid NMI tile updates
-GRID_TILE_UPDATES_MAX_ENTRIES = 10
-GRID_TILE_UPDATES_ENTRY_SIZE = 3
-GRID_TILE_UPDATES_MAX_OFFSET = GRID_TILE_UPDATES_MAX_ENTRIES * GRID_TILE_UPDATES_ENTRY_SIZE
-
-; bounds of grid
-SNAKE_GRID_START_X = 8
-SNAKE_GRID_END_X   = SNAKE_GRID_START_X + SNAKE_GRID_COLUMNS * 8
-SNAKE_GRID_START_Y = 7
-SNAKE_GRID_END_Y   = SNAKE_GRID_START_Y + SNAKE_GRID_ROWS * 8
-
 ; how many walls thickness on each side
 SNAKE_GRID_WALL_LEFT = 1
 SNAKE_GRID_WALL_RIGHT = 1
 SNAKE_GRID_WALL_TOP = 1
 SNAKE_GRID_WALL_DOWN = 1
 
+; Grid pixel bounds
+SNAKE_GRID_START_X = SNAKE_GRID_WALL_LEFT * 8
+SNAKE_GRID_END_X = SNAKE_GRID_START_X + SNAKE_GRID_COLUMNS * 8
+SNAKE_GRID_START_Y = SNAKE_GRID_WALL_TOP * 8 - 1
+SNAKE_GRID_END_Y = SNAKE_GRID_START_Y + SNAKE_GRID_ROWS * 8
+
+; Grid NMI tile updates
+GRID_TILE_UPDATES_MAX_ENTRIES = 10
+GRID_TILE_UPDATES_ENTRY_SIZE = 3
+GRID_TILE_UPDATES_MAX_OFFSET = GRID_TILE_UPDATES_MAX_ENTRIES * GRID_TILE_UPDATES_ENTRY_SIZE
+
 ; important ppu adresses
 SNAKE_GRID_PPU_START = $2000 + (SNAKE_GRID_WALL_TOP * 32) + SNAKE_GRID_WALL_LEFT
 SCORE_TEXT_PPU_START = $2000 + (SNAKE_GRID_ROWS + SNAKE_GRID_WALL_TOP + SNAKE_GRID_WALL_DOWN) * 32
-SCORE_PPU_START = SCORE_TEXT_PPU_START + 7
+SCORE_NUMBERS_PPU_START = SCORE_TEXT_PPU_START + 7
 
 ; Background tile indices
 BACKGROUND_TRANSPARANT_INDEX = 0
@@ -311,6 +311,9 @@ loop:
 	; applying our grid changes
 	jsr nmi_update_grid
 
+	; update score
+	jsr nmi_update_score
+
 	; resetting scroll to make sure we work with no offset
 	lda PPU_STATUS          ; reset the write latch
 	lda #0                  
@@ -372,6 +375,36 @@ tiles_done:
 	rts
 .endproc
 
+;*****************************************************************
+; Updating the score visually in nmi
+;*****************************************************************
+.segment "CODE"
+.proc nmi_update_score
+	; setting PPU address
+	lda PPU_STATUS  ; reset the write latch
+    lda #>SCORE_NUMBERS_PPU_START ; high byte PPU address
+    sta PPU_VRAM_ADDRESS
+    lda #<SCORE_NUMBERS_PPU_START	; low byte PPU address
+    sta PPU_VRAM_ADDRESS
+
+	; update score
+	lda score_hundreds
+	clc
+	adc #'0'	; converts it to ascii tile index 0 = 48, .chr has these set correctly
+	sta PPU_VRAM_IO
+
+	lda score_tens
+	clc
+	adc #'0'
+	sta PPU_VRAM_IO
+
+	lda score_units
+	clc
+	adc #'0'
+	sta PPU_VRAM_IO
+
+	rts
+.endproc
 
 ;*****************************************************************
 ; IRQ Clock Interrupt Routine
@@ -574,13 +607,24 @@ NOT_GAMEPAD_DOWN:
 .segment "CODE"
 .proc add_score
 	; no need for thousands as capped to grid
+	; already at 999? Ignore increment
+    lda score_hundreds
+    cmp #9
+    bne :+
+    lda score_tens
+    cmp #9
+    bne :+
+    lda score_units
+    cmp #9
+    beq done
+:
 	; increase by one
 	inc score_units
 
 	; compare if 10
 	lda score_units
 	cmp #10
-	bne :+	;jump out if not 10
+	bne done	; jump out if not 10
 
 	; set to 0 if 10
 	lda #0
@@ -592,7 +636,7 @@ NOT_GAMEPAD_DOWN:
 	; compare if tens is 10
 	lda score_tens
 	cmp #10
-	bne :+
+	bne done
 
 	; reset tens
 	lda #0
@@ -600,8 +644,8 @@ NOT_GAMEPAD_DOWN:
 
 	; increase hundreds
 	inc score_hundreds
-	:
 
+done:
 	rts
 .endproc
 
