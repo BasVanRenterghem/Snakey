@@ -423,6 +423,7 @@ irq:
 	; main application - rendering is currently off
  	; initialize palette table
  	ldx #0
+	
 paletteloop:
 	lda default_palette, x
 	sta palette, x
@@ -518,86 +519,17 @@ paletteloop:
  	; read the gamepad
  	jsr gamepad_poll
 
- 	; now move the snake if left or right pressed
- 	lda gamepad
- 	and #PAD_L
- 	beq NOT_GAMEPAD_LEFT
- 		; gamepad has been pressed left
-		lda #PAD_L
-    	sta direction
+	; Check the control inputs
+	jsr control_check
 
- 		lda oam + 3 ; get current X
- 		cmp #0
- 		beq NOT_GAMEPAD_LEFT
- 		sec
- 		sbc #1
- 		sta oam + 3 ; change X to the left
+	; Handle the snake movement
+	jsr movement
 
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
-NOT_GAMEPAD_LEFT:
- 	lda gamepad
- 	and #PAD_R
- 	beq NOT_GAMEPAD_RIGHT
- 		; gamepad has been pressed right
-		lda #PAD_R
-    	sta direction
-
- 		lda oam + 3 ; get current X
- 		cmp #248
- 		beq NOT_GAMEPAD_RIGHT
- 		clc
- 		adc #1
- 		sta oam + 3 ; change X to the left
-
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
-NOT_GAMEPAD_RIGHT:
- ;code added to allow up and down movement
-	lda gamepad
-	and #PAD_U
-	beq NOT_GAMEPAD_UP
-		;gamepad has been pressed up
-		lda #PAD_U
-    	sta direction
-
-		lda oam ; get current Y
-		cmp #0
-		beq NOT_GAMEPAD_UP
-		sec
-		sbc #1
-		sta oam
-
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
-NOT_GAMEPAD_UP:
-	lda gamepad
-	and #PAD_D
-	beq NOT_GAMEPAD_DOWN
-		;gamepad has been pressed down
-		lda #PAD_D
-    	sta direction
-
-		lda oam
-		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-		beq NOT_GAMEPAD_DOWN
-		clc
-		adc #1
-		sta oam
-
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
-NOT_GAMEPAD_DOWN:
- 	
-	lda has_head_moved
-	beq :+
-	jsr head_check_grid_position
-	:
 
  	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
- 	jmp mainloop
+	jmp mainloop
 .endproc
 
 
@@ -1040,6 +972,62 @@ invalid_position:
 ; Background initialisation
 ;*****************************************************************
 
+
+;*****************************************************************
+; Handle the direction for each of the controls
+;*****************************************************************
+
+.segment "CODE"
+.proc control_check
+
+CONTROL_CHECK_LEFT:
+	lda direction
+	and #PAD_R
+	bne CONTROL_CHECK_RIGHT
+	 	lda gamepad
+	 	and #PAD_L
+	 	beq CONTROL_CHECK_RIGHT
+			lda #PAD_L;
+			sta direction;
+
+CONTROL_CHECK_RIGHT:
+	lda direction
+	and #PAD_L
+	bne CONTROL_CHECK_UP
+ 		lda gamepad
+ 		and #PAD_R
+ 		beq CONTROL_CHECK_UP
+			lda #PAD_R;
+			sta direction;
+
+CONTROL_CHECK_UP:
+	lda direction
+	and #PAD_D
+	bne CONTROL_CHECK_DOWN
+ 		lda gamepad
+ 		and #PAD_U
+ 		beq CONTROL_CHECK_DOWN
+			lda #PAD_U;
+			sta direction;
+
+CONTROL_CHECK_DOWN:
+	lda direction
+	and #PAD_U
+	bne END_CONTROL_CHECK
+ 		lda gamepad
+ 		and #PAD_D
+ 		beq END_CONTROL_CHECK
+			lda #PAD_D;
+			sta direction;
+
+
+END_CONTROL_CHECK:
+ 	rts
+.endproc
+
+
+
+
 .segment "CODE"
 .proc background_init
 
@@ -1171,7 +1159,69 @@ poll_loop:
 
     rts
 .endproc
+; ;*****************************************************************
+; ; movement: it moves the snake according to the "direction" variable.
+; ;*****************************************************************
 
+.segment "CODE"
+.proc movement
+
+CHECK_MOVE_LEFT:
+  lda direction
+ 	and #PAD_L
+ 	beq CHECK_MOVE_RIGHT
+ 		; direction is set to left:
+ 		lda oam + 3 ; get current X
+ 		cmp #0
+ 		beq RETURN
+ 		sec
+ 		sbc #1
+ 		sta oam + 3 ; change X to the left
+		jmp RETURN
+
+CHECK_MOVE_RIGHT:
+ 	lda direction
+ 	and #PAD_R
+ 	beq CHECK_MOVE_UP
+ 		; direction is set to right:
+ 		lda oam + 3 ; get current X
+ 		cmp #248
+ 		beq RETURN
+ 		clc
+ 		adc #1
+ 		sta oam + 3 ; change X to the left
+		jmp RETURN
+
+CHECK_MOVE_UP:
+ ;code added to allow up and down movement
+	lda direction
+	and #PAD_U
+	beq CHECK_MOVE_DOWN
+		; direction is set to up:
+		lda oam ; get current Y
+		cmp #0
+		beq RETURN
+		sec
+		sbc #1
+		sta oam
+		jmp RETURN
+
+CHECK_MOVE_DOWN:
+	lda direction
+	and #PAD_D
+	beq RETURN
+		; direction is set to down:
+		lda oam
+		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
+		beq RETURN
+		clc
+		adc #1
+		sta oam
+		jmp RETURN
+
+RETURN:	
+ 	rts
+.endproc
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
 ;*****************************************************************
