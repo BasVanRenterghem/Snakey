@@ -1194,10 +1194,10 @@ CHECK_MOVE_LEFT:
  		sbc #1
  		sta SNAKE_HEAD_SPRITE_X ; change X to the left
 
-		; lda SNAKE_TAIL_SPRITE_X
-		; sec
-		; sbc #1
-		; sta SNAKE_TAIL_SPRITE_X
+		lda SNAKE_TAIL_SPRITE_X
+		sec
+		sbc #1
+		sta SNAKE_TAIL_SPRITE_X
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
@@ -1216,10 +1216,10 @@ CHECK_MOVE_RIGHT:
  		adc #1
  		sta SNAKE_HEAD_SPRITE_X ; change X to the left
 
-		; lda SNAKE_TAIL_SPRITE_X
-		; clc
-		; adc #1
-		; sta SNAKE_TAIL_SPRITE_X
+		lda SNAKE_TAIL_SPRITE_X
+		clc
+		adc #1
+		sta SNAKE_TAIL_SPRITE_X
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
@@ -1239,10 +1239,10 @@ CHECK_MOVE_UP:
 		sbc #1
 		sta SNAKE_HEAD_SPRITE_Y
 
-		; lda SNAKE_TAIL_SPRITE_Y
-		; sec
-		; sbc #1
-		; sta SNAKE_TAIL_SPRITE_Y
+		lda SNAKE_TAIL_SPRITE_Y
+		sec
+		sbc #1
+		sta SNAKE_TAIL_SPRITE_Y
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
@@ -1261,10 +1261,10 @@ CHECK_MOVE_DOWN:
 		adc #1
 		sta SNAKE_HEAD_SPRITE_Y
 
-		; lda SNAKE_TAIL_SPRITE_Y
-		; clc
-		; adc #1
-		; sta SNAKE_TAIL_SPRITE_Y
+		lda SNAKE_TAIL_SPRITE_Y
+		clc
+		adc #1
+		sta SNAKE_TAIL_SPRITE_Y
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
