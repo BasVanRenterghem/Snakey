@@ -134,7 +134,6 @@ gamepad:					.res 1 ; stores the current gamepad values
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
 has_head_moved: 			.res 1 ; indicates if we moved this frame
-has_index_changed: 			.res 1 ; indicate if a cell has changed
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
@@ -521,7 +520,6 @@ paletteloop:
 	; reset has_head_moved
 	lda #0
     sta has_head_moved
-	sta has_index_changed
 
  	; read the gamepad
  	jsr gamepad_poll
@@ -540,13 +538,7 @@ paletteloop:
 	jsr head_check_grid_position
 	:
 
-	lda has_index_changed
-	beq :+
-	lda new_direction
-	cmp #0
-	beq :+
-	sta direction
-	:
+	jsr cell_entered
 
  	; ensure our changes are rendered
  	lda #1
@@ -727,8 +719,6 @@ restore_registers:
 ;*****************************************************************
 .segment "CODE"
 .proc head_spawn_body_piece
-	lda #1
-	sta has_index_changed
 	; gets called by head_check_grid_position if the head is in a new grid index automatically
 
     ; Calculate address of current_head_index in snake_grid by adding it together.
@@ -1197,12 +1187,17 @@ CHECK_MOVE_LEFT:
  	and #PAD_L
  	beq CHECK_MOVE_RIGHT
  		; direction is set to left:
- 		lda oam + 3 ; get current X
+ 		lda SNAKE_HEAD_SPRITE_X ; get current X
  		cmp #0
  		beq RETURN
  		sec
  		sbc #1
- 		sta oam + 3 ; change X to the left
+ 		sta SNAKE_HEAD_SPRITE_X ; change X to the left
+
+		lda SNAKE_TAIL_SPRITE_X
+		sec
+		sbc #1
+		sta SNAKE_TAIL_SPRITE_X
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
@@ -1214,13 +1209,18 @@ CHECK_MOVE_RIGHT:
  	and #PAD_R
  	beq CHECK_MOVE_UP
  		; direction is set to right:
- 		lda oam + 3 ; get current X
+ 		lda SNAKE_HEAD_SPRITE_X ; get current X
  		cmp #248
  		beq RETURN
  		clc
  		adc #1
- 		sta oam + 3 ; change X to the left
-		
+ 		sta SNAKE_HEAD_SPRITE_X ; change X to the left
+
+		lda SNAKE_TAIL_SPRITE_X
+		clc
+		adc #1
+		sta SNAKE_TAIL_SPRITE_X
+
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
 
@@ -1232,12 +1232,17 @@ CHECK_MOVE_UP:
 	and #PAD_U
 	beq CHECK_MOVE_DOWN
 		; direction is set to up:
-		lda oam ; get current Y
+		lda SNAKE_HEAD_SPRITE_Y ; get current Y
 		cmp #0
 		beq RETURN
 		sec
 		sbc #1
-		sta oam
+		sta SNAKE_HEAD_SPRITE_Y
+
+		lda SNAKE_TAIL_SPRITE_Y
+		sec
+		sbc #1
+		sta SNAKE_TAIL_SPRITE_Y
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
@@ -1249,12 +1254,17 @@ CHECK_MOVE_DOWN:
 	and #PAD_D
 	beq RETURN
 		; direction is set to down:
-		lda oam
+		lda SNAKE_HEAD_SPRITE_Y
 		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
 		beq RETURN
 		clc
 		adc #1
-		sta oam
+		sta SNAKE_HEAD_SPRITE_Y
+
+		lda SNAKE_TAIL_SPRITE_Y
+		clc
+		adc #1
+		sta SNAKE_TAIL_SPRITE_Y
 
 		lda #1
 		sta has_head_moved ;indicate head has moved this frame
@@ -1264,6 +1274,44 @@ CHECK_MOVE_DOWN:
 RETURN:
  	rts
 .endproc
+
+;*****************************************************************
+; the code for handling checks if a cell has been fully entered or not
+;*****************************************************************
+
+.segment "CODE"
+.proc cell_entered
+
+;
+CHECK_HEAD_CELL_ENTER:
+	;Check if y pos is completely in cell
+	lda SNAKE_HEAD_SPRITE_Y
+	and #%00000111
+	cmp #7
+	bne RETURN_CELL_ENTER_CHECK
+
+	;Check if x pos is completely in cell
+	lda SNAKE_HEAD_SPRITE_X
+	and #%00000111
+	cmp #0
+	bne RETURN_CELL_ENTER_CHECK
+
+	;Check if new direction is not 0, we want direction to forever be something
+	lda new_direction
+	cmp #0
+	beq RETURN_CELL_ENTER_CHECK
+
+	;store the new direction into direction
+	sta direction
+	jmp RETURN_CELL_ENTER_CHECK
+
+CHECK_TAIL_CELL_ENTER:
+
+
+RETURN_CELL_ENTER_CHECK:
+rts
+.endproc
+
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
 ;*****************************************************************
