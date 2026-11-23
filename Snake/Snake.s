@@ -526,6 +526,13 @@ paletteloop:
 	jsr movement
 
 
+	; Handle the head position on the grid
+
+	lda has_head_moved
+	beq :+
+	jsr head_check_grid_position
+	:
+
  	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
@@ -587,6 +594,8 @@ done:
 
 .segment "CODE"
 .proc head_check_grid_position
+	
+
     ; Save registers
     pha
     txa
@@ -694,7 +703,7 @@ restore_registers:
     pla
     tax
     pla
-    rts
+	rts;
 .endproc
 
 ;*****************************************************************
@@ -1177,6 +1186,10 @@ CHECK_MOVE_LEFT:
  		sec
  		sbc #1
  		sta oam + 3 ; change X to the left
+
+		lda #1
+		sta has_head_moved ;indicate head has moved this frame
+
 		jmp RETURN
 
 CHECK_MOVE_RIGHT:
@@ -1190,6 +1203,10 @@ CHECK_MOVE_RIGHT:
  		clc
  		adc #1
  		sta oam + 3 ; change X to the left
+		
+		lda #1
+		sta has_head_moved ;indicate head has moved this frame
+
 		jmp RETURN
 
 CHECK_MOVE_UP:
@@ -1204,6 +1221,10 @@ CHECK_MOVE_UP:
 		sec
 		sbc #1
 		sta oam
+
+		lda #1
+		sta has_head_moved ;indicate head has moved this frame
+
 		jmp RETURN
 
 CHECK_MOVE_DOWN:
@@ -1217,6 +1238,10 @@ CHECK_MOVE_DOWN:
 		clc
 		adc #1
 		sta oam
+
+		lda #1
+		sta has_head_moved ;indicate head has moved this frame
+
 		jmp RETURN
 
 RETURN:	
