@@ -134,7 +134,7 @@ gamepad:					.res 1 ; stores the current gamepad values
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
 has_head_moved: 			.res 1 ; indicates if we moved this frame
-has_index_changed 			.res 1 ; indicate if a cell has changed
+has_index_changed: 			.res 1 ; indicate if a cell has changed
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
@@ -510,6 +510,8 @@ paletteloop:
 
  .segment "CODE"
  .proc main
+ lda #PAD_U
+ sta direction
  mainloop:
  	; skip reading controls if and change has not been drawn
  	lda nmi_ready
@@ -661,8 +663,6 @@ check_right:
     jmp restore_registers
 
 add_index_up:
-	lda #1
-	sta has_index_changed
     ; spawn body piece on previous cell
     jsr head_spawn_body_piece
 
@@ -678,9 +678,6 @@ add_index_up:
     jmp restore_registers
 
 add_index_down:
-	lda #1
-	sta has_index_changed
-
     jsr head_spawn_body_piece
 
     ; current_head_index += 30
@@ -695,9 +692,6 @@ add_index_down:
     jmp restore_registers
 
 add_index_left:
-	lda #1
-	sta has_index_changed
-
     jsr head_spawn_body_piece
 
     ; current_head_index -= 1
@@ -710,9 +704,6 @@ add_index_left:
 	jmp restore_registers
 
 add_index_right:
-	lda #1
-	sta has_index_changed
-
     jsr head_spawn_body_piece
 
     ; current_head_index += 1
@@ -736,6 +727,8 @@ restore_registers:
 ;*****************************************************************
 .segment "CODE"
 .proc head_spawn_body_piece
+	lda #1
+	sta has_index_changed
 	; gets called by head_check_grid_position if the head is in a new grid index automatically
 
     ; Calculate address of current_head_index in snake_grid by adding it together.
