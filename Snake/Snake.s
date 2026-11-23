@@ -145,6 +145,8 @@ score_hundreds:				.res 1 ; holds score in hundreds, tens and units seperate, ea
 score_tens: 				.res 1  
 score_units:     			.res 1
 
+current_screen_state: .res 1 ; Current Screen value. 0 => Start Screen, 1 => Game Screen, 2 => Pause Screen
+
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -493,6 +495,8 @@ paletteloop:
 	stx current_tail_index
 	sty current_tail_index + 1
  	
+	lda #0
+	sta current_screen_state ; screen is set to start screen
  	; get the screen to render first
  	jsr ppu_wait_update
 
@@ -512,12 +516,18 @@ paletteloop:
  	cmp #0
  	bne mainloop
 
-	; reset has_head_moved
-	lda #0
-    sta has_head_moved
 
  	; read the gamepad
  	jsr gamepad_poll
+
+	jsr CHECK_SWITCH_SCREEN
+	lda current_screen_state
+	eor #0
+	beq skip_update
+
+	; reset has_head_moved
+	lda #0
+    sta has_head_moved
 
 	; Check the control inputs
 	jsr control_check
@@ -536,6 +546,9 @@ paletteloop:
  	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
+	jmp mainloop
+
+skip_update:
 	jmp mainloop
 .endproc
 
@@ -1246,6 +1259,25 @@ CHECK_MOVE_DOWN:
 
 RETURN:	
  	rts
+.endproc
+
+.segment "CODE"
+.proc CHECK_SWITCH_SCREEN
+	lda current_screen_state ;Loads the current screen state into a
+	eor #0 ;Checks if the current screen state is the start screen
+	beq check_switch_input ;branches if the current screen is the start screen and checks for an input to switch the screen
+		rts
+
+check_switch_input:
+	lda gamepad
+	cmp #PAD_START ;checks if the start button is pressed
+	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
+		rts
+
+switch_to_game:
+	lda #1 ;loads 1 into the accumulator which is the game screen state
+	sta current_screen_state ;stores the game screen state into the current screen state variable
+		rts
 .endproc
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
