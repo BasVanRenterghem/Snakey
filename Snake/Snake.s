@@ -24,14 +24,16 @@ JOYPAD1 = $4016 ; Joypad 1 (Read/Write)
 JOYPAD2 = $4017 ; Joypad 2 (Read/Write)
 
 ; Gamepad bit values
+; ABSS UDLR
 PAD_A      = $80
 PAD_B      = $40
 PAD_SELECT = $20
 PAD_START  = $10
+
 PAD_U      = $08
 PAD_D      = $04
 PAD_L      = $02
-PAD_R      = $01
+PAD_R      = $01 
 
 ; snake starting pos
 SNAKE_HEAD_START_POS_Y = 111
@@ -129,8 +131,10 @@ nmi_ready:					.res 1 ; set to 1 to push a PPU frame update,
 
 gamepad:					.res 1 ; stores the current gamepad values
 
-direction:					.res 1 ; indicator of direction
+direction:					.res 1 ; indicator of direction -> NNNN Up down left right
+new_direction: 				.res 1 ; same as direction
 has_head_moved: 			.res 1 ; indicates if we moved this frame
+has_index_changed 			.res 1 ; indicate if a cell has changed
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
@@ -515,6 +519,7 @@ paletteloop:
 	; reset has_head_moved
 	lda #0
     sta has_head_moved
+	sta has_index_changed
 
  	; read the gamepad
  	jsr gamepad_poll
@@ -531,6 +536,14 @@ paletteloop:
 	lda has_head_moved
 	beq :+
 	jsr head_check_grid_position
+	:
+
+	lda has_index_changed
+	beq :+
+	lda new_direction
+	cmp #0
+	beq :+
+	sta direction
 	:
 
  	; ensure our changes are rendered
@@ -648,6 +661,8 @@ check_right:
     jmp restore_registers
 
 add_index_up:
+	lda #1
+	sta has_index_changed
     ; spawn body piece on previous cell
     jsr head_spawn_body_piece
 
@@ -663,6 +678,9 @@ add_index_up:
     jmp restore_registers
 
 add_index_down:
+	lda #1
+	sta has_index_changed
+
     jsr head_spawn_body_piece
 
     ; current_head_index += 30
@@ -677,6 +695,9 @@ add_index_down:
     jmp restore_registers
 
 add_index_left:
+	lda #1
+	sta has_index_changed
+
     jsr head_spawn_body_piece
 
     ; current_head_index -= 1
@@ -689,6 +710,9 @@ add_index_left:
 	jmp restore_registers
 
 add_index_right:
+	lda #1
+	sta has_index_changed
+
     jsr head_spawn_body_piece
 
     ; current_head_index += 1
@@ -997,7 +1021,7 @@ CONTROL_CHECK_LEFT:
 	 	and #PAD_L
 	 	beq CONTROL_CHECK_RIGHT
 			lda #PAD_L;
-			sta direction;
+			sta new_direction;
 
 CONTROL_CHECK_RIGHT:
 	lda direction
@@ -1007,7 +1031,7 @@ CONTROL_CHECK_RIGHT:
  		and #PAD_R
  		beq CONTROL_CHECK_UP
 			lda #PAD_R;
-			sta direction;
+			sta new_direction;
 
 CONTROL_CHECK_UP:
 	lda direction
@@ -1017,7 +1041,7 @@ CONTROL_CHECK_UP:
  		and #PAD_U
  		beq CONTROL_CHECK_DOWN
 			lda #PAD_U;
-			sta direction;
+			sta new_direction;
 
 CONTROL_CHECK_DOWN:
 	lda direction
@@ -1027,7 +1051,7 @@ CONTROL_CHECK_DOWN:
  		and #PAD_D
  		beq END_CONTROL_CHECK
 			lda #PAD_D;
-			sta direction;
+			sta new_direction;
 
 
 END_CONTROL_CHECK:
@@ -1244,7 +1268,7 @@ CHECK_MOVE_DOWN:
 
 		jmp RETURN
 
-RETURN:	
+RETURN:
  	rts
 .endproc
 ;*****************************************************************
