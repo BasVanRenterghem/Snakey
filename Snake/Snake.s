@@ -538,6 +538,7 @@ paletteloop:
 	jsr head_check_grid_position
 	:
 
+	; check if the head has entered a cell completely
 	jsr cell_entered
 
  	; ensure our changes are rendered
@@ -655,6 +656,8 @@ check_right:
     jmp restore_registers
 
 add_index_up:
+	;change the tail index
+	jsr tail_index_change
     ; spawn body piece on previous cell
     jsr head_spawn_body_piece
 
@@ -670,6 +673,8 @@ add_index_up:
     jmp restore_registers
 
 add_index_down:
+	jsr tail_index_change
+
     jsr head_spawn_body_piece
 
     ; current_head_index += 30
@@ -684,6 +689,7 @@ add_index_down:
     jmp restore_registers
 
 add_index_left:
+	jsr tail_index_change
     jsr head_spawn_body_piece
 
     ; current_head_index -= 1
@@ -696,6 +702,7 @@ add_index_left:
 	jmp restore_registers
 
 add_index_right:
+	jsr tail_index_change
     jsr head_spawn_body_piece
 
     ; current_head_index += 1
@@ -711,6 +718,104 @@ restore_registers:
     tax
     pla
 	rts;
+.endproc
+
+;*****************************************************************
+; Tail should change index based on its direction
+;*****************************************************************
+.segment "CODE"
+.proc tail_index_change
+
+CHECK_T_INDEX_LEFT:
+	lda direction
+	and #PAD_L
+	beq CHECK_T_INDEX_RIGHT
+		lda current_tail_index
+		bne :+ ;if zero flag is 0, branch out
+			dec current_tail_index + 1	; else decrease +1 adress also
+		:
+		dec current_tail_index
+		jmp END_TAIL_INDEX_CHANGE
+
+CHECK_T_INDEX_RIGHT:
+	lda direction
+	and #PAD_R
+	beq CHECK_T_INDEX_UP
+		inc current_tail_index
+		bne END_TAIL_INDEX_CHANGE
+			inc current_tail_index + 1 ; else we also increase high byte
+		:
+		jmp END_TAIL_INDEX_CHANGE
+
+CHECK_T_INDEX_UP:
+	lda direction
+	and #PAD_U
+	beq CHECK_T_INDEX_DOWN
+		lda current_tail_index
+    	sec
+    	sbc #SNAKE_GRID_COLUMNS
+    	sta current_tail_index
+    	lda current_tail_index + 1
+    	sbc #0	; if we had less than 30 in low byte -> carry was set to 0 -> substracting WITH 0 as carry -> substracts high byte with 1
+    	sta current_tail_index + 1
+		jmp END_TAIL_INDEX_CHANGE
+
+CHECK_T_INDEX_DOWN:
+	lda direction
+	and #PAD_D
+	beq END_TAIL_INDEX_CHANGE
+		lda current_tail_index
+    	clc
+    	adc #SNAKE_GRID_COLUMNS
+    	sta current_tail_index
+    	lda current_tail_index + 1
+    	adc #0 ; if we added more than 256 to low byte -> overflow and carry is set -> add WITH 1 as carry -> adds 1 to high byte
+    	sta current_tail_index + 1
+		jmp END_TAIL_INDEX_CHANGE
+
+END_TAIL_INDEX_CHANGE:
+	rts
+.endproc
+
+;*****************************************************************
+; Body Piece Removal by Tail
+; Uses : temp_variable, temp_pointer
+;*****************************************************************
+
+.segment "CODE"
+.proc tail_remove_body_piece
+	; gets called by head_check_grid_position if the head is in a new grid index automatically
+
+    ; Calculate address of current_head_index in snake_grid by adding it together.
+    clc
+    lda #<snake_grid
+    adc current_tail_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_tail_index + 1
+    sta temp_pointer + 1
+
+	; TODO logic here for spawning CORRECT body piece, currently spawning horizontal body piece place-holder
+	; store in a so it can be pushed to stack after putting it in grid
+    lda #BACKGROUND_EMPTY_INDEX
+
+	; spawn it into the snake_grid
+	ldy #0	;indirect address needs an offset even if 0
+    sta (temp_pointer), y
+
+	pha ; preserving our tile index in stack
+	; calculating the PPU address setting temp_pointer to head_index
+	lda current_tail_index
+	sta temp_pointer
+	lda current_tail_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where out temp_pointer = ppu adress and a = tile index
+	pla ; pulling our tile index
+	jsr add_nmi_changed_tiles
+
+	rts
 .endproc
 
 ;*****************************************************************
@@ -1303,10 +1408,7 @@ CHECK_HEAD_CELL_ENTER:
 
 	;store the new direction into direction
 	sta direction
-	jmp RETURN_CELL_ENTER_CHECK
-
-CHECK_TAIL_CELL_ENTER:
-
+	jmp tail_remove_body_piece
 
 RETURN_CELL_ENTER_CHECK:
 rts
