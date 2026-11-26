@@ -72,7 +72,10 @@ BACKGROUND_TRANSPARANT_INDEX = 0
 BACKGROUND_EMPTY_INDEX = 1
 BACKGROUND_FRUIT_INDEX = 2
 BACKGROUND_WALL_INDEX = 3
-BACKGROUND_BODY_HORIZONTAL_LR_INDEX = 4
+BACKGROUND_BODY_LEFT_INDEX = 4
+BACKGROUND_BODY_RIGHT_INDEX = 5
+BACKGROUND_BODY_UP_INDEX = 6
+BACKGROUND_BODY_DOWN_INDEX = 7
 
 ; Snake sprite RAM adresses (Head + Tail) oam offsets
 SNAKE_HEAD_SPRITE_Y         = oam
@@ -837,7 +840,28 @@ END_TAIL_INDEX_CHANGE:
 
 	; TODO logic here for spawning CORRECT body piece, currently spawning horizontal body piece place-holder
 	; store in a so it can be pushed to stack after putting it in grid
-    lda #BACKGROUND_BODY_HORIZONTAL_LR_INDEX
+	lda direction
+	and #PAD_L
+	beq :+
+    ldx #BACKGROUND_BODY_LEFT_INDEX
+	:
+	lda direction
+	and #PAD_R
+	beq :+
+    ldx #BACKGROUND_BODY_RIGHT_INDEX
+	:
+	lda direction
+	and #PAD_U
+	beq :+
+    ldx #BACKGROUND_BODY_UP_INDEX
+	:
+	lda direction
+	and #PAD_D
+	beq :+
+    ldx #BACKGROUND_BODY_DOWN_INDEX
+	:
+	txa
+
 
 	; spawn it into the snake_grid
 	ldy #0	;indirect address needs an offset even if 0
