@@ -72,10 +72,14 @@ BACKGROUND_TRANSPARANT_INDEX = 0
 BACKGROUND_EMPTY_INDEX = 1
 BACKGROUND_FRUIT_INDEX = 2
 BACKGROUND_WALL_INDEX = 3
-BACKGROUND_BODY_LEFT_INDEX = 4
-BACKGROUND_BODY_RIGHT_INDEX = 5
-BACKGROUND_BODY_UP_INDEX = 6
-BACKGROUND_BODY_DOWN_INDEX = 7
+
+BACKGROUND_BODY_HORIZONTAL = 4
+BACKGROUND_BODY_VERTICAL = 5
+
+BACKGROUND_BODY_DOWN_LEFT = 6
+BACKGROUND_BODY_DOWN_RIGHT = 7
+BACKGROUND_BODY_UP_RIGHT = 8
+BACKGROUND_BODY_UP_LEFT = 9
 
 ; Snake sprite RAM adresses (Head + Tail) oam offsets
 SNAKE_HEAD_SPRITE_Y         = oam
@@ -137,6 +141,7 @@ gamepad:					.res 1 ; stores the current gamepad values
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
 has_head_moved: 			.res 1 ; indicates if we moved this frame
+background_placement_idx:	.res 1 ; save the sprite that the head will place.
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
@@ -512,8 +517,13 @@ paletteloop:
 
  .segment "CODE"
  .proc main
- lda #PAD_U
- sta direction
+
+ snake_initialisation:
+ 	lda #PAD_U
+ 	sta direction
+	lda #BACKGROUND_BODY_VERTICAL
+	sta background_placement_idx
+
  mainloop:
  	; skip reading controls if and change has not been drawn
  	lda nmi_ready
@@ -838,30 +848,8 @@ END_TAIL_INDEX_CHANGE:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-	; TODO logic here for spawning CORRECT body piece, currently spawning horizontal body piece place-holder
-	; store in a so it can be pushed to stack after putting it in grid
-	lda direction
-	and #PAD_L
-	beq :+
-    ldx #BACKGROUND_BODY_LEFT_INDEX
-	:
-	lda direction
-	and #PAD_R
-	beq :+
-    ldx #BACKGROUND_BODY_RIGHT_INDEX
-	:
-	lda direction
-	and #PAD_U
-	beq :+
-    ldx #BACKGROUND_BODY_UP_INDEX
-	:
-	lda direction
-	and #PAD_D
-	beq :+
-    ldx #BACKGROUND_BODY_DOWN_INDEX
-	:
-	txa
-
+	; Logic for the type of body piece to spawn
+	lda background_placement_idx
 
 	; spawn it into the snake_grid
 	ldy #0	;indirect address needs an offset even if 0
@@ -1425,19 +1413,131 @@ CHECK_HEAD_CELL_ENTER:
 	cmp #0
 	bne RETURN_CELL_ENTER_CHECK
 
+	; the tail moves equally as fast as head, if head enters a cell so does the tail and therefor we remove a body piece
+	jsr tail_remove_body_piece
+
+
 	;Check if new direction is not 0, we want direction to forever be something
 	lda new_direction
 	cmp #0
 	beq RETURN_CELL_ENTER_CHECK
 
-	;store the new direction into direction
+	lda new_direction
+	cmp direction
+	beq FLATTEN_BODY_PIECE
+
+
+	;store the new_direction into direction
+	jsr corner_piece_placement
+	jmp ADD_GENERAL_PIECE
+
+FLATTEN_BODY_PIECE:
+	lda #PAD_D
+	clc
+	adc #PAD_U
+	and direction
+	beq :+
+		lda #BACKGROUND_BODY_VERTICAL
+		jmp ADD_GENERAL_PIECE
+	:
+	lda #BACKGROUND_BODY_HORIZONTAL
+	jmp ADD_GENERAL_PIECE
+
+ADD_GENERAL_PIECE: ; REQUIRES A BODY PIECE STORED IN A
+	sta background_placement_idx ; whatever piece is in A, save it to this label
+	lda new_direction ; save the new direction, and write it to the current direction
 	sta direction
-	jmp tail_remove_body_piece
+	rts
+
 
 RETURN_CELL_ENTER_CHECK:
-rts
+	rts
+
 .endproc
 
+;
+;
+;
+.segment "CODE"
+.proc corner_piece_placement
+
+CHECK_FOR_CORNER:
+	lda direction
+	cmp #PAD_U
+	beq CHECK_LAST_UP
+	cmp #PAD_D
+	beq CHECK_LAST_DOWN
+	cmp #PAD_L
+	beq CHECK_LAST_LEFT
+	cmp #PAD_R
+	beq CHECK_LAST_RIGHT
+	jmp CHECK_LAST_FAILED
+
+
+CHECK_LAST_UP:
+	;check conditions for last direction being up
+	lda new_direction ; load direction
+	cmp #PAD_L ; check if it is going left
+	beq :+ ; if it is not going left, check the right side instead
+	lda #BACKGROUND_BODY_DOWN_RIGHT ; save the DOWN-RIGHT body shape
+	jmp RETURN_CORNER_CHECK ; Add the piece
+	
+	:
+	cmp #PAD_R ; check this time with the right side 
+	beq CHECK_LAST_FAILED ; if not going right, note it as a failed body piece and place a wall
+	lda #BACKGROUND_BODY_DOWN_LEFT ; save the DOWN-LEFT piece in a
+	jmp RETURN_CORNER_CHECK ; add the piece
+
+
+CHECK_LAST_DOWN:
+	lda new_direction
+	cmp #PAD_R
+	beq :+ 
+	lda #BACKGROUND_BODY_UP_RIGHT
+	jmp RETURN_CORNER_CHECK
+	
+	:
+	cmp #PAD_L 
+	beq CHECK_LAST_FAILED 
+	lda #BACKGROUND_BODY_UP_LEFT
+	jmp RETURN_CORNER_CHECK 
+
+
+CHECK_LAST_LEFT:
+	lda new_direction
+	cmp #PAD_D
+	beq :+
+	lda #BACKGROUND_BODY_UP_LEFT
+	jmp RETURN_CORNER_CHECK
+	
+	:
+	cmp #PAD_U
+	beq CHECK_LAST_FAILED 
+	lda #BACKGROUND_BODY_DOWN_RIGHT
+	jmp RETURN_CORNER_CHECK 
+
+
+CHECK_LAST_RIGHT:
+	lda new_direction
+	cmp #PAD_D 
+	beq :+ 
+	lda #BACKGROUND_BODY_UP_RIGHT
+	jmp RETURN_CORNER_CHECK
+	
+	:
+	cmp #PAD_U
+	beq CHECK_LAST_FAILED 
+	lda #BACKGROUND_BODY_DOWN_LEFT
+	jmp RETURN_CORNER_CHECK 
+
+
+CHECK_LAST_FAILED:
+	lda #BACKGROUND_WALL_INDEX
+	jmp RETURN_CORNER_CHECK
+
+RETURN_CORNER_CHECK:
+	rts
+.endproc
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
 ;*****************************************************************
