@@ -143,6 +143,7 @@ gamepad:					.res 1 ; stores the current gamepad values
 tail_direction :			.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
+draw_direction				.res 1 ; 
 has_head_moved: 			.res 1 ; indicates if we moved this frame
 background_placement_idx:	.res 1 ; save the sprite that the head will place.
 
@@ -514,6 +515,7 @@ paletteloop:
 snake_initialisation:
  	lda #PAD_L
  	sta direction
+ 	sta new_direction
 	sta tail_direction
 	lda #BACKGROUND_BODY_HORIZONTAL
 	sta background_placement_idx
@@ -552,11 +554,7 @@ snake_initialisation:
 
 
 	; Handle the head position on the grid
-
-	lda has_head_moved
-	beq :+
 	jsr head_check_grid_position
-	:
 
  	; ensure our changes are rendered
  	lda #1
@@ -931,6 +929,10 @@ CHECK_TAIL_FAILED:
 	ldy #0	;indirect address needs an offset even if 0
     sta (temp_pointer), y
 
+	
+
+	
+	
 	pha ; preserving our tile index in stack
 	; calculating the PPU address setting temp_pointer to head_index
 	lda current_head_index
@@ -1395,9 +1397,6 @@ CHECK_MOVE_LEFT:
  	sbc #1
  	sta SNAKE_HEAD_SPRITE_X ; change X to the left
 
-	lda #1
-	sta has_head_moved ;indicate head has moved this frame
-
 	jmp RETURN
 
 CHECK_MOVE_RIGHT:
@@ -1408,10 +1407,6 @@ CHECK_MOVE_RIGHT:
  	clc
  	adc #1
  	sta SNAKE_HEAD_SPRITE_X ; change X to the left
-
-
-	lda #1
-	sta has_head_moved ;indicate head has moved this frame
 
 	jmp RETURN
 
@@ -1424,9 +1419,6 @@ CHECK_MOVE_UP:
 	sbc #1
 	sta SNAKE_HEAD_SPRITE_Y
 
-	lda #1
-	sta has_head_moved ;indicate head has moved this frame
-
 	jmp RETURN
 
 CHECK_MOVE_DOWN:
@@ -1438,17 +1430,17 @@ CHECK_MOVE_DOWN:
 	adc #1
 	sta SNAKE_HEAD_SPRITE_Y
 
-	lda #1
-	sta has_head_moved ;indicate head has moved this frame
-
 	jmp RETURN
 
 RETURN:
-	lda has_head_moved
-	cmp #1
-	beq tail_movement
- 	rts
+	rts
 .endproc
+
+
+
+
+
+
 
 .segment "CODE"
 .proc tail_movement
@@ -1510,7 +1502,6 @@ END_TAIL_MOVE_CHECK:
 
 
 CHECK_HEAD_CELL_ENTER:
-	;Check if new direction is not 0, we want direction to forever be something
 	lda new_direction
 	cmp direction
 	beq FLATTEN_BODY_PIECE
@@ -1551,7 +1542,7 @@ RETURN_CELL_ENTER_CHECK:
 .proc corner_piece_placement
 
 CHECK_FOR_CORNER:
-	lda direction
+	lda draw_direction
 	cmp #PAD_U
 	beq CHECK_LAST_UP
 	cmp #PAD_D
@@ -1622,7 +1613,7 @@ CHECK_LAST_RIGHT:
 
 CHECK_LAST_FAILED:
 	lda #BACKGROUND_WALL_INDEX
-	jmp RETURN_CORNER_CHECK
+	rts
 
 RETURN_CORNER_CHECK:
 	rts
