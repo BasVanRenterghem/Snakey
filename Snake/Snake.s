@@ -38,8 +38,8 @@ PAD_R      = $01
 ; snake starting pos
 SNAKE_HEAD_START_POS_Y = 111
 SNAKE_HEAD_START_POS_X = 112
-SNAKE_TAIL_START_POS_Y = 111
-SNAKE_TAIL_START_POS_X = 136
+SNAKE_TAIL_START_POS_Y = 135
+SNAKE_TAIL_START_POS_X = 112
 
 ; snake_field grid size
 SNAKE_GRID_ROWS = 26
@@ -91,7 +91,6 @@ SNAKE_TAIL_SPRITE_Y         = oam + 4
 SNAKE_TAIL_SPRITE_TILE      = oam + 5
 SNAKE_TAIL_SPRITE_ATTRIBUTE = oam + 6
 SNAKE_TAIL_SPRITE_X         = oam + 7
-SNAKE_TAIL_CAN_MOVE 		= 0
 
 ;*****************************************************************
 ; Define NES cartridge Header
@@ -139,11 +138,9 @@ nmi_ready:					.res 1 ; set to 1 to push a PPU frame update,
 
 gamepad:					.res 1 ; stores the current gamepad values
 
-
-tail_direction :			.res 1 ;
+tail_direction:				.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
-draw_direction				.res 1 ; 
 has_head_moved: 			.res 1 ; indicates if we moved this frame
 background_placement_idx:	.res 1 ; save the sprite that the head will place.
 
@@ -513,11 +510,11 @@ paletteloop:
 
 
 snake_initialisation:
- 	lda #PAD_L
+ 	lda #PAD_U
  	sta direction
- 	sta new_direction
 	sta tail_direction
-	lda #BACKGROUND_BODY_HORIZONTAL
+	sta new_direction
+	lda #BACKGROUND_BODY_VERTICAL
 	sta background_placement_idx
 
 
@@ -539,10 +536,6 @@ snake_initialisation:
  	cmp #0
  	bne mainloop
 
-	; reset has_head_moved
-	lda #0
-    sta has_head_moved
-
  	; read the gamepad
  	jsr gamepad_poll
 
@@ -550,11 +543,17 @@ snake_initialisation:
 	jsr control_check
 
 	; Handle the snake movement
-	jsr head_movement
+	jsr movement
+	jsr tail_movement
 
 
 	; Handle the head position on the grid
+
 	jsr head_check_grid_position
+
+
+	; check if the head has entered a cell completely
+	jsr cell_entered
 
  	; ensure our changes are rendered
  	lda #1
@@ -672,6 +671,7 @@ check_right:
 
 add_index_up:
 	;change the tail index
+	jsr tail_index_change
     ; spawn body piece on previous cell
     jsr head_spawn_body_piece
 
@@ -687,6 +687,8 @@ add_index_up:
     jmp restore_registers
 
 add_index_down:
+	jsr tail_index_change
+
     jsr head_spawn_body_piece
 
     ; current_head_index += 30
@@ -701,6 +703,7 @@ add_index_down:
     jmp restore_registers
 
 add_index_left:
+	jsr tail_index_change
     jsr head_spawn_body_piece
 
     ; current_head_index -= 1
@@ -713,6 +716,7 @@ add_index_left:
 	jmp restore_registers
 
 add_index_right:
+	jsr tail_index_change
     jsr head_spawn_body_piece
 
     ; current_head_index += 1
@@ -737,7 +741,7 @@ restore_registers:
 .proc tail_index_change
 
 CHECK_T_INDEX_LEFT:
-	lda tail_direction
+	lda direction
 	and #PAD_L
 	beq CHECK_T_INDEX_RIGHT
 		lda current_tail_index
@@ -745,20 +749,20 @@ CHECK_T_INDEX_LEFT:
 			dec current_tail_index + 1	; else decrease +1 adress also
 		:
 		dec current_tail_index
-		jmp change_tail_direction
+		jmp END_TAIL_INDEX_CHANGE
 
 CHECK_T_INDEX_RIGHT:
-	lda tail_direction
+	lda direction
 	and #PAD_R
 	beq CHECK_T_INDEX_UP
 		inc current_tail_index
 		bne END_TAIL_INDEX_CHANGE
 			inc current_tail_index + 1 ; else we also increase high byte
 		:
-		jmp change_tail_direction
+		jmp END_TAIL_INDEX_CHANGE
 
 CHECK_T_INDEX_UP:
-	lda tail_direction
+	lda direction
 	and #PAD_U
 	beq CHECK_T_INDEX_DOWN
 		lda current_tail_index
@@ -768,10 +772,10 @@ CHECK_T_INDEX_UP:
     	lda current_tail_index + 1
     	sbc #0	; if we had less than 30 in low byte -> carry was set to 0 -> substracting WITH 0 as carry -> substracts high byte with 1
     	sta current_tail_index + 1
-		jmp change_tail_direction
+		jmp END_TAIL_INDEX_CHANGE
 
 CHECK_T_INDEX_DOWN:
-	lda tail_direction
+	lda direction
 	and #PAD_D
 	beq END_TAIL_INDEX_CHANGE
 		lda current_tail_index
@@ -781,86 +785,10 @@ CHECK_T_INDEX_DOWN:
     	lda current_tail_index + 1
     	adc #0 ; if we added more than 256 to low byte -> overflow and carry is set -> add WITH 1 as carry -> adds 1 to high byte
     	sta current_tail_index + 1
-		jmp change_tail_direction
-
-
+		jmp END_TAIL_INDEX_CHANGE
 
 END_TAIL_INDEX_CHANGE:
 	rts
-.endproc
-
-;
-;
-;
-.segment "CODE"
-.proc change_tail_direction
-
-	clc
-    lda #<snake_grid
-    adc current_tail_index
-    sta temp_pointer
-    lda #>snake_grid
-    adc current_tail_index + 1
-    sta temp_pointer + 1
-	
-	ldy #0
-	ldy temp_pointer
-
-
-	tya
-	cmp #BACKGROUND_BODY_HORIZONTAL
-	beq CHECK_TAIL_FAILED
-	cmp #BACKGROUND_BODY_VERTICAL
-	beq CHECK_TAIL_FAILED
-	cmp #BACKGROUND_EMPTY_INDEX
-	beq CHECK_TAIL_FAILED
-
-	lda tail_direction
-	cmp #PAD_U
-	beq CHECK_TAIL_UP
-	cmp #PAD_D
-	beq CHECK_TAIL_DOWN
-	cmp #PAD_L
-	beq CHECK_TAIL_LEFT
-	cmp #PAD_R
-	beq CHECK_TAIL_RIGHT
-	jmp CHECK_TAIL_FAILED
-
-
-CHECK_TAIL_UP:
-	;check conditions for last direction being up
-	tya ; load direction
-	cmp #BACKGROUND_BODY_DOWN_LEFT ; check if it is going left
-	beq :+ ; if it is not going left, check the right side instead
-	lda #PAD_L ; save the DOWN-RIGHT body shape
-	jmp CHECK_TAIL_SUCCES ; Add the piece
-	
-	:
-	cmp #BACKGROUND_BODY_DOWN_RIGHT
-	beq CHECK_TAIL_FAILED
-	lda #PAD_R
-	jmp CHECK_TAIL_SUCCES
-
-
-CHECK_TAIL_DOWN:
-
-CHECK_TAIL_LEFT:
-
-CHECK_TAIL_RIGHT:
-
-
-CHECK_TAIL_SUCCES:
-	sta tail_direction
-	rts
-
-CHECK_TAIL_FAILED:
-	rts
-
-
-
-
-
-
 .endproc
 
 ;*****************************************************************
@@ -881,8 +809,8 @@ CHECK_TAIL_FAILED:
     adc current_tail_index + 1
     sta temp_pointer + 1
 
-	; TODO logic here for spawning CORRECT body piece, currently spawning horizontal body piece place-holder
-	; store in a so it can be pushed to stack after putting it in grid
+	; jsr tail_read_body
+
     lda #BACKGROUND_EMPTY_INDEX
 
 	; spawn it into the snake_grid
@@ -921,7 +849,6 @@ CHECK_TAIL_FAILED:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-	jsr save_new_body_piece
 	; Logic for the type of body piece to spawn
 	lda background_placement_idx
 
@@ -929,10 +856,6 @@ CHECK_TAIL_FAILED:
 	ldy #0	;indirect address needs an offset even if 0
     sta (temp_pointer), y
 
-	
-
-	
-	
 	pha ; preserving our tile index in stack
 	; calculating the PPU address setting temp_pointer to head_index
 	lda current_head_index
@@ -1375,121 +1298,92 @@ poll_loop:
 ; ;*****************************************************************
 
 .segment "CODE"
-.proc head_movement
-
-lda direction
-cmp #PAD_L
-beq CHECK_MOVE_LEFT
-cmp #PAD_R
-beq CHECK_MOVE_RIGHT
-cmp #PAD_U
-beq CHECK_MOVE_UP
-cmp #PAD_D
-beq CHECK_MOVE_DOWN
-jmp RETURN
+.proc movement
 
 CHECK_MOVE_LEFT:
- 	; direction is set to left:
- 	lda SNAKE_HEAD_SPRITE_X ; get current X
- 	cmp #0
- 	beq RETURN
- 	sec
- 	sbc #1
- 	sta SNAKE_HEAD_SPRITE_X ; change X to the left
+  lda direction
+ 	and #PAD_L
+ 	beq CHECK_MOVE_RIGHT
+ 		; direction is set to left:
+ 		lda SNAKE_HEAD_SPRITE_X ; get current X
+ 		cmp #0
+ 		beq RETURN
+ 		sec
+ 		sbc #1
+ 		sta SNAKE_HEAD_SPRITE_X ; change X to the left
 
-	jmp RETURN
+		jmp RETURN
 
 CHECK_MOVE_RIGHT:
- 	; direction is set to right:
- 	lda SNAKE_HEAD_SPRITE_X ; get current X
- 	cmp #248
- 	beq RETURN
- 	clc
- 	adc #1
- 	sta SNAKE_HEAD_SPRITE_X ; change X to the left
+ 	lda direction
+ 	and #PAD_R
+ 	beq CHECK_MOVE_UP
+ 		; direction is set to right:
+ 		lda SNAKE_HEAD_SPRITE_X ; get current X
+ 		cmp #248
+ 		beq RETURN
+ 		clc
+ 		adc #1
+ 		sta SNAKE_HEAD_SPRITE_X ; change X to the left
 
-	jmp RETURN
+		jmp RETURN
 
 CHECK_MOVE_UP:
-	; direction is set to up:
-	lda SNAKE_HEAD_SPRITE_Y ; get current Y
-	cmp #0
-	beq RETURN
-	sec
-	sbc #1
-	sta SNAKE_HEAD_SPRITE_Y
+ ;code added to allow up and down movement
+	lda direction
+	and #PAD_U
+	beq CHECK_MOVE_DOWN
+		; direction is set to up:
+		lda SNAKE_HEAD_SPRITE_Y ; get current Y
+		cmp #0
+		beq RETURN
+		sec
+		sbc #1
+		sta SNAKE_HEAD_SPRITE_Y
 
-	jmp RETURN
+		jmp RETURN
 
 CHECK_MOVE_DOWN:
-	; direction is set to down:
-	lda SNAKE_HEAD_SPRITE_Y
-	cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
+	lda direction
+	and #PAD_D
 	beq RETURN
-	clc
-	adc #1
-	sta SNAKE_HEAD_SPRITE_Y
+		; direction is set to down:
+		lda SNAKE_HEAD_SPRITE_Y
+		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
+		beq RETURN
+		clc
+		adc #1
+		sta SNAKE_HEAD_SPRITE_Y
 
-	jmp RETURN
+		jmp RETURN
 
 RETURN:
-	rts
+ 	rts
 .endproc
 
 
-
-
-
-
-
 .segment "CODE"
-.proc tail_movement
-lda tail_direction
-cmp #PAD_L
-beq CHECK_TAIL_MOVE_LEFT
-cmp #PAD_R
-beq CHECK_TAIL_MOVE_RIGHT
-cmp #PAD_U
-beq CHECK_TAIL_MOVE_UP
-cmp #PAD_D
-beq CHECK_TAIL_MOVE_DOWN
+.proc cell_entered
 
-jmp END_TAIL_MOVE_CHECK
+CHECK_HEAD_CELL_ENTER:
+	;Check if y pos is completely in cell
+	lda SNAKE_HEAD_SPRITE_Y
+	and #%00000111
+	cmp #7
+	bne RETURN_CELL_ENTER_CHECK
 
+	;Check if x pos is completely in cell
+	lda SNAKE_HEAD_SPRITE_X
+	and #%00000111
+	cmp #0
+	bne RETURN_CELL_ENTER_CHECK
 
+	jsr prepare_body_piece
+	jsr tail_read_body
+	; jsr tail_remove_body_piece
 
-
-CHECK_TAIL_MOVE_LEFT:
-	lda SNAKE_TAIL_SPRITE_X
-	sec
-	sbc #1
-	sta SNAKE_TAIL_SPRITE_X
-	jmp END_TAIL_MOVE_CHECK
-
-CHECK_TAIL_MOVE_RIGHT:
-	lda SNAKE_TAIL_SPRITE_X
-	clc
-	adc #1
-	sta SNAKE_TAIL_SPRITE_X
-	jmp END_TAIL_MOVE_CHECK
-
-CHECK_TAIL_MOVE_UP:
-	lda SNAKE_TAIL_SPRITE_Y
-	sec
-	sbc #1
-	sta SNAKE_TAIL_SPRITE_Y
-	jmp END_TAIL_MOVE_CHECK
-
-CHECK_TAIL_MOVE_DOWN:
-	lda SNAKE_TAIL_SPRITE_Y
-	clc
-	adc #1
-	sta SNAKE_TAIL_SPRITE_Y
-	jmp END_TAIL_MOVE_CHECK
-
-END_TAIL_MOVE_CHECK:
+RETURN_CELL_ENTER_CHECK:
 	rts
-
 .endproc
 
 ;*****************************************************************
@@ -1497,11 +1391,8 @@ END_TAIL_MOVE_CHECK:
 ;*****************************************************************
 
 .segment "CODE"
-; .proc cell_entered
-.proc save_new_body_piece
+.proc prepare_body_piece
 
-
-CHECK_HEAD_CELL_ENTER:
 	lda new_direction
 	cmp direction
 	beq FLATTEN_BODY_PIECE
@@ -1528,11 +1419,6 @@ ADD_GENERAL_PIECE: ; REQUIRES A BODY PIECE STORED IN A
 	lda new_direction ; save the new direction, and write it to the current direction
 	sta direction
 	rts
-
-
-RETURN_CELL_ENTER_CHECK:
-	rts
-
 .endproc
 
 ;
@@ -1542,7 +1428,7 @@ RETURN_CELL_ENTER_CHECK:
 .proc corner_piece_placement
 
 CHECK_FOR_CORNER:
-	lda draw_direction
+	lda direction
 	cmp #PAD_U
 	beq CHECK_LAST_UP
 	cmp #PAD_D
@@ -1613,10 +1499,127 @@ CHECK_LAST_RIGHT:
 
 CHECK_LAST_FAILED:
 	lda #BACKGROUND_WALL_INDEX
-	rts
+	jmp RETURN_CORNER_CHECK
 
 RETURN_CORNER_CHECK:
 	rts
+.endproc
+
+;
+;
+;
+.segment "CODE"
+.proc tail_read_body
+	; rts
+	clc
+    lda #<snake_grid
+    adc current_tail_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_tail_index + 1
+    sta temp_pointer + 1
+	
+	; ldy #0
+	ldy temp_pointer
+
+
+	tya
+	cmp #BACKGROUND_BODY_HORIZONTAL
+	beq CHECK_TAIL_FAILED
+	cmp #BACKGROUND_BODY_VERTICAL
+	beq CHECK_TAIL_FAILED
+	cmp #BACKGROUND_EMPTY_INDEX
+	beq CHECK_TAIL_FAILED
+
+	rts
+	; lda tail_direction
+	; cmp #PAD_U
+	; beq CHECK_TAIL_UP
+	; cmp #PAD_D
+	; beq CHECK_TAIL_DOWN
+	; cmp #PAD_L
+	; beq CHECK_TAIL_LEFT
+	; cmp #PAD_R
+	; beq CHECK_TAIL_RIGHT
+	; jmp CHECK_TAIL_FAILED
+
+
+CHECK_TAIL_UP:
+	;check conditions for last direction being up
+	tya ; load direction
+	cmp #BACKGROUND_BODY_DOWN_LEFT ; check if it is going left
+	beq :+ ; if it is not going left, check the right side instead
+	lda #PAD_L ; save the DOWN-RIGHT body shape
+	jmp CHECK_TAIL_SUCCES ; Add the piece
+	
+	:
+	cmp #BACKGROUND_BODY_DOWN_RIGHT
+	beq CHECK_TAIL_FAILED
+	lda #PAD_R
+	jmp CHECK_TAIL_SUCCES
+
+
+CHECK_TAIL_DOWN:
+
+CHECK_TAIL_LEFT:
+
+CHECK_TAIL_RIGHT:
+
+
+CHECK_TAIL_SUCCES:
+	sta tail_direction
+	rts
+
+CHECK_TAIL_FAILED:
+	rts
+
+.endproc
+
+.segment "CODE"
+.proc tail_movement
+lda tail_direction
+cmp #PAD_L
+beq CHECK_TAIL_LEFT
+cmp #PAD_R
+beq CHECK_TAIL_RIGHT
+cmp #PAD_U
+beq CHECK_TAIL_UP
+cmp #PAD_D
+beq CHECK_TAIL_DOWN
+rts
+
+CHECK_TAIL_LEFT:
+	lda SNAKE_TAIL_SPRITE_X
+	sec
+	sbc #1
+	sta SNAKE_TAIL_SPRITE_X
+	rts
+
+
+CHECK_TAIL_RIGHT:
+	lda SNAKE_TAIL_SPRITE_X
+	clc
+	adc #1
+	sta SNAKE_TAIL_SPRITE_X
+	rts
+
+
+CHECK_TAIL_UP:
+	lda SNAKE_TAIL_SPRITE_Y
+	sec
+	sbc #1
+	sta SNAKE_TAIL_SPRITE_Y
+	rts
+
+
+CHECK_TAIL_DOWN:
+	lda SNAKE_TAIL_SPRITE_Y
+	clc
+	adc #1
+	sta SNAKE_TAIL_SPRITE_Y
+	rts
+
+
 .endproc
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
