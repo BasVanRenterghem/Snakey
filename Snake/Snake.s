@@ -78,8 +78,8 @@ BACKGROUND_BODY_VERTICAL = 5
 
 BACKGROUND_BODY_DOWN_LEFT = 6
 BACKGROUND_BODY_DOWN_RIGHT = 7
-BACKGROUND_BODY_UP_RIGHT = 8
-BACKGROUND_BODY_UP_LEFT = 9
+BACKGROUND_BODY_UP_LEFT = 8
+BACKGROUND_BODY_UP_RIGHT = 9
 
 ; Snake sprite RAM adresses (Head + Tail) oam offsets
 SNAKE_HEAD_SPRITE_Y         = oam
@@ -741,7 +741,7 @@ restore_registers:
 .proc tail_index_change
 
 CHECK_T_INDEX_LEFT:
-	lda direction
+	lda tail_direction
 	and #PAD_L
 	beq CHECK_T_INDEX_RIGHT
 		lda current_tail_index
@@ -752,7 +752,7 @@ CHECK_T_INDEX_LEFT:
 		jmp END_TAIL_INDEX_CHANGE
 
 CHECK_T_INDEX_RIGHT:
-	lda direction
+	lda tail_direction
 	and #PAD_R
 	beq CHECK_T_INDEX_UP
 		inc current_tail_index
@@ -762,7 +762,7 @@ CHECK_T_INDEX_RIGHT:
 		jmp END_TAIL_INDEX_CHANGE
 
 CHECK_T_INDEX_UP:
-	lda direction
+	lda tail_direction
 	and #PAD_U
 	beq CHECK_T_INDEX_DOWN
 		lda current_tail_index
@@ -775,7 +775,7 @@ CHECK_T_INDEX_UP:
 		jmp END_TAIL_INDEX_CHANGE
 
 CHECK_T_INDEX_DOWN:
-	lda direction
+	lda tail_direction
 	and #PAD_D
 	beq END_TAIL_INDEX_CHANGE
 		lda current_tail_index
@@ -1380,7 +1380,7 @@ CHECK_HEAD_CELL_ENTER:
 
 	jsr prepare_body_piece
 	jsr tail_read_body
-	; jsr tail_remove_body_piece
+	jsr tail_remove_body_piece
 
 RETURN_CELL_ENTER_CHECK:
 	rts
@@ -1459,13 +1459,13 @@ CHECK_LAST_DOWN:
 	lda new_direction
 	cmp #PAD_R
 	beq :+ 
-	lda #BACKGROUND_BODY_UP_RIGHT
+	lda #BACKGROUND_BODY_UP_LEFT
 	jmp RETURN_CORNER_CHECK
 	
 	:
 	cmp #PAD_L 
 	beq CHECK_LAST_FAILED 
-	lda #BACKGROUND_BODY_UP_LEFT
+	lda #BACKGROUND_BODY_UP_RIGHT
 	jmp RETURN_CORNER_CHECK 
 
 
@@ -1473,7 +1473,7 @@ CHECK_LAST_LEFT:
 	lda new_direction
 	cmp #PAD_D
 	beq :+
-	lda #BACKGROUND_BODY_UP_LEFT
+	lda #BACKGROUND_BODY_UP_RIGHT
 	jmp RETURN_CORNER_CHECK
 	
 	:
@@ -1487,7 +1487,7 @@ CHECK_LAST_RIGHT:
 	lda new_direction
 	cmp #PAD_D 
 	beq :+ 
-	lda #BACKGROUND_BODY_UP_RIGHT
+	lda #BACKGROUND_BODY_UP_LEFT
 	jmp RETURN_CORNER_CHECK
 	
 	:
@@ -1519,9 +1519,11 @@ RETURN_CORNER_CHECK:
     adc current_tail_index + 1
     sta temp_pointer + 1
 	
-	; ldy #0
-	ldy temp_pointer
+	ldy #0
+	lda (temp_pointer), y
 
+	; rts
+	tay
 
 	tya
 	cmp #BACKGROUND_BODY_HORIZONTAL
@@ -1531,39 +1533,71 @@ RETURN_CORNER_CHECK:
 	cmp #BACKGROUND_EMPTY_INDEX
 	beq CHECK_TAIL_FAILED
 
-	rts
-	; lda tail_direction
-	; cmp #PAD_U
-	; beq CHECK_TAIL_UP
-	; cmp #PAD_D
-	; beq CHECK_TAIL_DOWN
-	; cmp #PAD_L
-	; beq CHECK_TAIL_LEFT
-	; cmp #PAD_R
-	; beq CHECK_TAIL_RIGHT
-	; jmp CHECK_TAIL_FAILED
+	lda tail_direction
+	cmp #PAD_U
+	beq CHECK_TAIL_UP
+	cmp #PAD_D
+	beq CHECK_TAIL_DOWN
+	cmp #PAD_L
+	beq CHECK_TAIL_LEFT
+	cmp #PAD_R
+	beq CHECK_TAIL_RIGHT
+	jmp CHECK_TAIL_FAILED
 
 
 CHECK_TAIL_UP:
 	;check conditions for last direction being up
 	tya ; load direction
-	cmp #BACKGROUND_BODY_DOWN_LEFT ; check if it is going left
+	cmp #BACKGROUND_BODY_DOWN_RIGHT ; check if it is going left
 	beq :+ ; if it is not going left, check the right side instead
 	lda #PAD_L ; save the DOWN-RIGHT body shape
 	jmp CHECK_TAIL_SUCCES ; Add the piece
 	
 	:
-	cmp #BACKGROUND_BODY_DOWN_RIGHT
+	cmp #BACKGROUND_BODY_DOWN_LEFT
 	beq CHECK_TAIL_FAILED
 	lda #PAD_R
 	jmp CHECK_TAIL_SUCCES
 
 
 CHECK_TAIL_DOWN:
+	tya
+	cmp #BACKGROUND_BODY_UP_LEFT
+	beq :+
+	lda #PAD_R
+	jmp CHECK_TAIL_SUCCES
+	
+	:
+	cmp #BACKGROUND_BODY_UP_RIGHT
+	beq CHECK_TAIL_FAILED
+	lda #PAD_L
+	jmp CHECK_TAIL_SUCCES
 
 CHECK_TAIL_LEFT:
+	tya
+	cmp #BACKGROUND_BODY_UP_RIGHT
+	beq :+
+	lda #PAD_D
+	jmp CHECK_TAIL_SUCCES
+	
+	:
+	cmp #BACKGROUND_BODY_DOWN_RIGHT
+	beq CHECK_TAIL_FAILED
+	lda #PAD_U
+	jmp CHECK_TAIL_SUCCES
 
 CHECK_TAIL_RIGHT:
+	tya
+	cmp #BACKGROUND_BODY_UP_LEFT
+	beq :+
+	lda #PAD_D
+	jmp CHECK_TAIL_SUCCES
+	
+	:
+	cmp #BACKGROUND_BODY_DOWN_LEFT
+	beq CHECK_TAIL_FAILED
+	lda #PAD_U
+	jmp CHECK_TAIL_SUCCES
 
 
 CHECK_TAIL_SUCCES:
