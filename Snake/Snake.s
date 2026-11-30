@@ -67,6 +67,9 @@ SNAKE_GRID_PPU_START = $2000 + (SNAKE_GRID_WALL_TOP * 32) + SNAKE_GRID_WALL_LEFT
 SCORE_TEXT_PPU_START = $2000 + (SNAKE_GRID_ROWS + SNAKE_GRID_WALL_TOP + SNAKE_GRID_WALL_DOWN) * 32
 SCORE_NUMBERS_PPU_START = SCORE_TEXT_PPU_START + 7
 
+; nametable address of the score digits: the row under the bottom wall, right after "SCORE: " (7 characters)
+SCORE_DIGITS_ADDRESS = $2000 + (SNAKE_GRID_ROWS + 2) * 32 + 7
+
 ; Background tile indices
 BACKGROUND_TRANSPARANT_INDEX = 0
 BACKGROUND_EMPTY_INDEX = 1
@@ -91,6 +94,17 @@ SNAKE_TAIL_SPRITE_Y         = oam + 4
 SNAKE_TAIL_SPRITE_TILE      = oam + 5
 SNAKE_TAIL_SPRITE_ATTRIBUTE = oam + 6
 SNAKE_TAIL_SPRITE_X         = oam + 7
+
+; Apple sprite RAM adresses oam offsets, sprite slot 2 (0 = head, 1 = tail)
+APPLE_SPRITE_Y              = oam + 8
+APPLE_SPRITE_TILE           = oam + 9
+APPLE_SPRITE_ATTRIBUTE      = oam + 10
+APPLE_SPRITE_X              = oam + 11
+
+; Apple sprite values
+APPLE_TILE_INDEX = 3 ; which index of sprite we are using for the apple
+APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
+APPLE_SIZE = 8 ; sprites are 8x8 pixels
 
 ;*****************************************************************
 ; Define NES cartridge Header
@@ -505,7 +519,8 @@ paletteloop:
 	stx current_tail_index
 	sty current_tail_index + 1
  	
- 	; get the screen to render first
+	jsr spawn_apple ;spawn in apple before game starts
+ 	; get the screen to render
  	jsr ppu_wait_update
 
 
@@ -541,6 +556,9 @@ snake_initialisation:
 
 	; Check the control inputs
 	jsr control_check
+	
+	; update apple
+	jsr update_apple 
 
 	; Handle the snake movement
 	jsr movement
@@ -555,6 +573,7 @@ snake_initialisation:
 	; check if the head has entered a cell completely
 	jsr cell_entered
 
+	
  	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
@@ -1703,3 +1722,188 @@ grid_row_ppu_addresses_LUT:
 
 score_txt:
 .byte 'S','C','O','R', 'E', ':', ' ', 0
+
+;*****************************************************************
+; Apple
+;*****************************************************************
+
+.segment "ZEROPAGE"
+rng_seed:		.res 2 ;  Reserve 2 bytes (16 bit)
+
+.segment "CODE"
+; random: (0-255) in A ; 16-bit Galois Linear-Feedback Shift Register (LFSR
+.proc random
+	lda rng_seed
+	ora rng_seed + 1
+	bne :+ ;Branch if Not Equal: only if zero flag is clear; a seed of 0 would keep giving 0 forever
+		lda #$A5 ; so give it a start value that isn't 0
+		sta rng_seed
+	:
+	ldy #8 ; 8 steps -> 8 new random bits
+	lda rng_seed
+	step:
+		asl ; shift low byte left, bit 7 falls into the carry flag
+		rol rng_seed + 1 ; carry goes into high byte, bit 15 falls into the carry
+		bcc :+ ; only eor if the bit that fell out was a 1
+			eor #$39
+		:
+		dey
+		bne step
+	sta rng_seed ; remember it for the next call
+	rts
+.endproc
+
+; apple on a random empty cell inside the grid
+; never on body piece / on snake head
+; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
+; the apple sprite is placed on top of it
+; Uses: temp_pointer, temp_variable, grid_row, grid_column
+.proc spawn_apple
+	; set which sprite and which palette the apple uses
+	lda #APPLE_TILE_INDEX
+	sta APPLE_SPRITE_TILE ; set which index of sprite we are using
+	lda #APPLE_ATTRIBUTES
+	sta APPLE_SPRITE_ATTRIBUTE ; set attributes
+
+random_column:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+	bcs random_column ; so try again with a new number
+	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_X ; skip the left wall
+	sta APPLE_SPRITE_X ; set X
+
+random_row:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+	bcs random_row
+	asl ; x8 -> pixel offset of the row
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	sta APPLE_SPRITE_Y ; set Y
+
+	; make sure we didn't spawn on top of the snake head
+	jsr apple_overlap
+	bcs random_column ; carry set -> it overlaps, so pick a new location
+
+	; calculate the grid index of the apple and remember it
+	ldx APPLE_SPRITE_X
+	ldy APPLE_SPRITE_Y
+	jsr calculate_grid_index ; X = index low byte, Y = index high byte
+	stx current_fruit_index
+	sty current_fruit_index + 1
+
+	; make sure the cell in snake_grid is empty (no body piece)
+	clc
+	lda #<snake_grid ; temp_pointer = snake_grid + index
+	adc current_fruit_index
+	sta temp_pointer
+	lda #>snake_grid
+	adc current_fruit_index + 1
+	sta temp_pointer + 1
+	ldy #0 ; indirect address needs an offset even if 0
+	lda (temp_pointer), y
+	cmp #BACKGROUND_EMPTY_INDEX
+	bne random_column ; cell is taken, pick a new location
+
+	; spawn the fruit into the snake_grid
+	lda #BACKGROUND_FRUIT_INDEX
+	sta (temp_pointer), y
+
+	; calculating the PPU address setting temp_pointer to fruit_index
+	lda current_fruit_index
+	sta temp_pointer
+	lda current_fruit_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where our temp_pointer = ppu adress and a = tile index
+	lda #BACKGROUND_FRUIT_INDEX
+	jsr add_nmi_changed_tiles
+	rts
+.endproc
+
+; remove_fruit: sets the cell at current_fruit_index back to empty, in snake_grid and on screen
+; Uses: temp_pointer, temp_variable, grid_row, grid_column
+.proc remove_fruit
+	; empty the cell in the snake_grid
+	clc
+	lda #<snake_grid ; temp_pointer = snake_grid + index
+	adc current_fruit_index
+	sta temp_pointer
+	lda #>snake_grid
+	adc current_fruit_index + 1
+	sta temp_pointer + 1
+	lda #BACKGROUND_EMPTY_INDEX
+	ldy #0
+	sta (temp_pointer), y
+
+	; calculating the PPU address setting temp_pointer to fruit_index
+	lda current_fruit_index
+	sta temp_pointer
+	lda current_fruit_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where our temp_pointer = ppu adress and a = tile index
+	lda #BACKGROUND_EMPTY_INDEX
+	jsr add_nmi_changed_tiles
+	rts
+.endproc
+
+; apple_overlap: checks if the snake head overlaps the apple
+; carry flag = 1 if they overlap, carry flag = 0 if they don't
+.proc apple_overlap
+	; check the distance on the X axis
+	lda SNAKE_HEAD_SPRITE_X ; oam + 3 ; get head X
+	sec
+	sbc APPLE_SPRITE_X ; head X - apple X
+	bcs :+ ; carry set means the result is positive
+		; result is negative, so flip it to get the distance (two's complement)
+		eor #$FF ; carry is 0 here, so adc #1 adds exactly 1
+		adc #1
+	:
+	cmp #APPLE_SIZE ; carry = 1 if distance >= 8 -> not touching
+	bcs no_overlap
+
+	; check the distance on the Y axis
+	lda SNAKE_HEAD_SPRITE_Y ; get head Y
+	sec
+	sbc APPLE_SPRITE_Y ; head Y - apple Y
+	bcs :+
+		eor #$FF
+		adc #1
+	:
+	cmp #APPLE_SIZE
+	bcs no_overlap
+
+	; both distances are smaller than 8, so the sprites overlap
+	sec
+	rts
+no_overlap:
+	clc
+	rts
+.endproc
+
+; update_apple: call this every frame in the mainloop
+; if the head overlaps the apple, add 10 to the score and spawn a new apple
+.proc update_apple
+	; advance the random number every frame, so the next apple location
+	; depends on how long the player took to get there
+	jsr random
+
+	jsr apple_overlap
+	bcc no_pickup ; carry clear -> head isn't touching the apple
+		jsr add_score ; picked up an apple -> add to score
+		jsr remove_fruit ; clear the old fruit tile from the grid
+		jsr spawn_apple ; place a new apple somewhere else
+no_pickup:
+	rts
+.endproc
