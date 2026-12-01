@@ -155,7 +155,10 @@ gamepad:					.res 1 ; stores the current gamepad values
 tail_direction:				.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
-has_head_moved: 			.res 1 ; indicates if we moved this frame
+
+can_tail_move: 				.res 1 ; indicates if the tail can move, used during fruit consumption
+activate_tail_delay:		.res 1 ;
+
 background_placement_idx:	.res 1 ; save the sprite that the head will place.
 
 current_head_index: 		.res 2 ; the index the head is currently on
@@ -525,13 +528,16 @@ paletteloop:
 
 
 snake_initialisation:
- 	lda #PAD_U
+ 	lda #PAD_U ;set up base directions
  	sta direction
 	sta tail_direction
 	sta new_direction
-	lda #BACKGROUND_BODY_VERTICAL
+	
+	lda #BACKGROUND_BODY_VERTICAL ; the first body piece moving up
 	sta background_placement_idx
 
+	lda #1 ;allow tail to move from the beginning
+	sta can_tail_move
 
 	;ready for mainloop
 	jmp main
@@ -562,7 +568,12 @@ snake_initialisation:
 
 	; Handle the snake movement
 	jsr movement
-	jsr tail_movement
+
+	lda can_tail_move
+	cmp #1
+	bne :+
+		jsr tail_movement
+	:
 
 
 	; Handle the head position on the grid
@@ -759,6 +770,13 @@ restore_registers:
 .segment "CODE"
 .proc tail_index_change
 
+lda can_tail_move
+cmp #1
+beq :+
+	jmp END_TAIL_INDEX_CHANGE
+:
+
+
 CHECK_T_INDEX_LEFT:
 	lda tail_direction
 	and #PAD_L
@@ -867,6 +885,9 @@ END_TAIL_INDEX_CHANGE:
     lda #>snake_grid
     adc current_head_index + 1
     sta temp_pointer + 1
+
+	;first check if the next cell is not empty or a fruit -> results in death
+	jsr check_death
 
 	; Logic for the type of body piece to spawn
 	lda background_placement_idx
@@ -1397,9 +1418,27 @@ CHECK_HEAD_CELL_ENTER:
 	cmp #0
 	bne RETURN_CELL_ENTER_CHECK
 
+
 	jsr prepare_body_piece
+
+	lda can_tail_move ;check if we can move the tail
+	cmp #1
+	beq :+
+		lda #1; if not, we allow the tail to move next cell enter
+		sta can_tail_move
+		rts
+	:
+
+	lda activate_tail_delay ; check if we should deactivate movement
+	cmp #0
+	beq :+ ; if deactivated, we first move onto the cell, and lock it off next time we enter the cell
+		lda #0
+		sta activate_tail_delay
+		sta can_tail_move
+	:
 	jsr tail_read_body
 	jsr tail_remove_body_piece
+	
 
 RETURN_CELL_ENTER_CHECK:
 	rts
@@ -1529,7 +1568,6 @@ RETURN_CORNER_CHECK:
 ;
 .segment "CODE"
 .proc tail_read_body
-	; rts
 	clc
     lda #<snake_grid
     adc current_tail_index
@@ -1639,6 +1677,7 @@ cmp #PAD_U
 beq CHECK_TAIL_UP
 cmp #PAD_D
 beq CHECK_TAIL_DOWN
+
 rts
 
 CHECK_TAIL_LEFT:
@@ -1674,57 +1713,26 @@ CHECK_TAIL_DOWN:
 
 
 .endproc
-;*****************************************************************
-; Our default palette table 16 entries for tiles and 16 entries for sprites
-;*****************************************************************
 
-.segment "RODATA"
-default_palette:
-.byte $0F,$15,$26,$37 ; bg0 purple/pink
-.byte $0F,$09,$19,$29 ; bg1 green
-.byte $0F,$01,$11,$21 ; bg2 blue
-.byte $0F,$00,$10,$30 ; bg3 greyscale
-.byte $0F,$18,$28,$38 ; sp0 yellow
-.byte $0F,$14,$24,$34 ; sp1 purple
-.byte $0F,$1B,$2B,$3B ; sp2 teal
-.byte $0F,$12,$22,$32 ; sp3 marine
 
-; lookup table for grid rows -> faster computing
-; word = 16bits
-.segment "RODATA"
-grid_row_ppu_addresses_LUT:	
-    .word $2021 ; Row 0
-    .word $2041 ; Row 1
-    .word $2061 ; Row 2
-    .word $2081 ; Row 3
-    .word $20A1 ; Row 4
-    .word $20C1 ; Row 5
-    .word $20E1 ; Row 6
-    .word $2101 ; Row 7
-    .word $2121 ; Row 8
-    .word $2141 ; Row 9
-    .word $2161 ; Row 10
-    .word $2181 ; Row 11
-    .word $21A1 ; Row 12
-    .word $21C1 ; Row 13
-    .word $21E1 ; Row 14
-    .word $2201 ; Row 15
-    .word $2221 ; Row 16
-    .word $2241 ; Row 17
-    .word $2261 ; Row 18
-    .word $2281 ; Row 19
-    .word $22A1 ; Row 20
-    .word $22C1 ; Row 21
-    .word $22E1 ; Row 22
-    .word $2301 ; Row 23
-    .word $2321 ; Row 24
-    .word $2341 ; Row 25
 
-score_txt:
-.byte 'S','C','O','R', 'E', ':', ' ', 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ;*****************************************************************
-; Apple
+; Apple //Kaat
 ;*****************************************************************
 
 .segment "ZEROPAGE"
@@ -1901,9 +1909,116 @@ no_overlap:
 
 	jsr apple_overlap
 	bcc no_pickup ; carry clear -> head isn't touching the apple
+		
+		; let the tail wait for a full cell
+		lda #1
+		sta activate_tail_delay
+		; 
+
 		jsr add_score ; picked up an apple -> add to score
 		jsr remove_fruit ; clear the old fruit tile from the grid
 		jsr spawn_apple ; place a new apple somewhere else
 no_pickup:
 	rts
+.endproc
+
+
+;*****************************************************************
+; End of Apple by Kaat
+;*****************************************************************
+
+
+
+;*****************************************************************
+; Check Current Cell
+; Requires temp_pointer to point at a grid object
+;*****************************************************************
+.segment "CODE"
+.proc check_death
+
+lda SNAKE_HEAD_SPRITE_X ; get current X
+cmp #7
+beq dead
+cmp #241
+beq dead
+
+lda SNAKE_HEAD_SPRITE_Y ; get current Y
+cmp #6
+beq dead
+cmp #208 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
+beq dead
+
+
+ldy #0
+lda (temp_pointer), y
+cmp #BACKGROUND_EMPTY_INDEX
+bne :+
+	rts ; we return because we did not die.
+:
+cmp #BACKGROUND_FRUIT_INDEX
+bne :+
+	rts;
+:
+
+
+
+jmp dead
+
+.endproc
+
+;*****************************************************************
+; Our default palette table 16 entries for tiles and 16 entries for sprites
+;*****************************************************************
+
+.segment "RODATA"
+default_palette:
+.byte $0F,$15,$26,$37 ; bg0 purple/pink
+.byte $0F,$09,$19,$29 ; bg1 green
+.byte $0F,$01,$11,$21 ; bg2 blue
+.byte $0F,$00,$10,$30 ; bg3 greyscale
+.byte $0F,$18,$28,$38 ; sp0 yellow
+.byte $0F,$14,$24,$34 ; sp1 purple
+.byte $0F,$1B,$2B,$3B ; sp2 teal
+.byte $0F,$12,$22,$32 ; sp3 marine
+
+; lookup table for grid rows -> faster computing
+; word = 16bits
+.segment "RODATA"
+grid_row_ppu_addresses_LUT:	
+    .word $2021 ; Row 0
+    .word $2041 ; Row 1
+    .word $2061 ; Row 2
+    .word $2081 ; Row 3
+    .word $20A1 ; Row 4
+    .word $20C1 ; Row 5
+    .word $20E1 ; Row 6
+    .word $2101 ; Row 7
+    .word $2121 ; Row 8
+    .word $2141 ; Row 9
+    .word $2161 ; Row 10
+    .word $2181 ; Row 11
+    .word $21A1 ; Row 12
+    .word $21C1 ; Row 13
+    .word $21E1 ; Row 14
+    .word $2201 ; Row 15
+    .word $2221 ; Row 16
+    .word $2241 ; Row 17
+    .word $2261 ; Row 18
+    .word $2281 ; Row 19
+    .word $22A1 ; Row 20
+    .word $22C1 ; Row 21
+    .word $22E1 ; Row 22
+    .word $2301 ; Row 23
+    .word $2321 ; Row 24
+    .word $2341 ; Row 25
+
+score_txt:
+.byte 'S','C','O','R', 'E', ':', ' ', 0
+
+
+.segment "CODE"
+.proc dead
+
+lda #0
+
 .endproc
