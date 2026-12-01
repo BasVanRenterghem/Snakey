@@ -597,6 +597,8 @@ PLAYING_STATE_FUNC:
 	; Handle the snake movement
 	jsr movement
 
+	
+
 	lda can_tail_move
 	cmp #1
 	bne :+
@@ -605,6 +607,9 @@ PLAYING_STATE_FUNC:
 
 	; Handle the head position on the grid
 	jsr head_check_grid_position
+	
+	; after a single pixel movement, we will check if we have died or not
+	jsr check_death
 
 	; check if the head has entered a cell completely
 	jsr cell_entered
@@ -926,8 +931,7 @@ END_TAIL_INDEX_CHANGE:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-	;first check if the next cell is not empty or a fruit -> results in death
-	jsr check_death
+
 
 	; Logic for the type of body piece to spawn
 	lda background_placement_idx
@@ -948,6 +952,7 @@ END_TAIL_INDEX_CHANGE:
 	pla ; pulling our tile index
 	jsr add_nmi_changed_tiles
 
+	:
 	rts
 .endproc
 
@@ -1971,38 +1976,48 @@ no_pickup:
 
 ;*****************************************************************
 ; Check Current Cell
-; Requires temp_pointer to point at a grid object
 ;*****************************************************************
 .segment "CODE"
 .proc check_death
+store_temp_ptr:
+	clc
+    lda #<snake_grid
+    adc current_head_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_head_index + 1
+    sta temp_pointer + 1
 
-lda SNAKE_HEAD_SPRITE_X ; get current X
-cmp #7
-beq dead
-cmp #241
-beq dead
+check_x_out_of_borders:
+	lda SNAKE_HEAD_SPRITE_X ; get current X
+	cmp #7
+	beq dead
+	cmp #241
+	beq dead
 
-lda SNAKE_HEAD_SPRITE_Y ; get current Y
-cmp #6
-beq dead
-cmp #208 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-beq dead
+check_y_out_of_borders:
+	lda SNAKE_HEAD_SPRITE_Y ; get current Y
+	cmp #6
+	beq dead
+	cmp #208 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
+	beq dead
 
+check_cell:
+	ldy #0
+	lda (temp_pointer), y
+	cmp #BACKGROUND_EMPTY_INDEX
+	bne :+
+		rts ; we return because we did not die.
+	:
+	cmp #BACKGROUND_FRUIT_INDEX
+	bne dead
+		rts;
 
-ldy #0
-lda (temp_pointer), y
-cmp #BACKGROUND_EMPTY_INDEX
-bne :+
-	rts ; we return because we did not die.
-:
-cmp #BACKGROUND_FRUIT_INDEX
-bne :+
-	rts;
-:
-
-
-
-jmp dead
+dead:
+	; the snake is dead if we reach this part
+	lda #STATE_DEAD
+	sta gamestate
+	rts
 
 .endproc
 
@@ -2054,12 +2069,3 @@ grid_row_ppu_addresses_LUT:
 
 score_txt:
 .byte 'S','C','O','R', 'E', ':', ' ', 0
-
-
-.segment "CODE"
-.proc dead
-lda #STATE_DEAD
-sta gamestate
-rts
-
-.endproc
