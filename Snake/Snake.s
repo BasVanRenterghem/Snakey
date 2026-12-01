@@ -84,6 +84,13 @@ BACKGROUND_BODY_DOWN_RIGHT = 7
 BACKGROUND_BODY_UP_LEFT = 8
 BACKGROUND_BODY_UP_RIGHT = 9
 
+
+; gamestate indices
+STATE_START		= 0
+STATE_PLAYING	= 1
+STATE_PAUSED	= 2
+STATE_DEAD		= 3
+
 ; Snake sprite RAM adresses (Head + Tail) oam offsets
 SNAKE_HEAD_SPRITE_Y         = oam
 SNAKE_HEAD_SPRITE_TILE      = oam + 1
@@ -151,6 +158,7 @@ nmi_ready:					.res 1 ; set to 1 to push a PPU frame update,
 					   		       ; 2 to turn rendering off next NMI
 
 gamepad:					.res 1 ; stores the current gamepad values
+gamestate:					.res 1 ; stores the current gamestate
 
 tail_direction:				.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
@@ -539,6 +547,9 @@ snake_initialisation:
 	lda #1 ;allow tail to move from the beginning
 	sta can_tail_move
 
+	lda #STATE_START ; start game of at the playing state
+	sta gamestate
+
 	;ready for mainloop
 	jmp main
  .endproc
@@ -557,9 +568,26 @@ snake_initialisation:
  	cmp #0
  	bne mainloop
 
- 	; read the gamepad
+	; read the gamepad
  	jsr gamepad_poll
 
+	
+	lda gamestate
+		cmp #STATE_START
+		beq START_STATE_FUNC
+
+		cmp #STATE_PLAYING
+		beq PLAYING_STATE_FUNC
+
+		cmp #STATE_PAUSED
+		beq PAUSE_STATE_FUNC
+
+		cmp #STATE_DEAD
+		beq DEAD_STATE_FUNC
+
+		jmp END_OF_MAINLOOP
+
+PLAYING_STATE_FUNC:
 	; Check the control inputs
 	jsr control_check
 	
@@ -575,20 +603,32 @@ snake_initialisation:
 		jsr tail_movement
 	:
 
-
 	; Handle the head position on the grid
-
 	jsr head_check_grid_position
-
 
 	; check if the head has entered a cell completely
 	jsr cell_entered
+	jmp END_OF_MAINLOOP
 
-	
- 	; ensure our changes are rendered
+DEAD_STATE_FUNC:
+	lda #%00011111
+    sta PPU_MASK
+	jmp END_OF_MAINLOOP
+
+PAUSE_STATE_FUNC:
+	jmp END_OF_MAINLOOP
+
+START_STATE_FUNC:
+	lda #STATE_PLAYING
+	sta gamestate
+	jmp END_OF_MAINLOOP
+
+END_OF_MAINLOOP:
+	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
 	jmp mainloop
+
 .endproc
 
 
@@ -2018,7 +2058,8 @@ score_txt:
 
 .segment "CODE"
 .proc dead
-
-lda #0
+lda #STATE_DEAD
+sta gamestate
+rts
 
 .endproc
