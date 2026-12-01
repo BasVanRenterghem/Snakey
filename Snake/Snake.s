@@ -168,6 +168,7 @@ can_tail_move: 				.res 1 ; indicates if the tail can move, used during fruit co
 activate_tail_delay:		.res 1 ;
 
 background_placement_idx:	.res 1 ; save the sprite that the head will place.
+can_spawn_fat:				.res 1 ; if enabled, this will spawn a fat piece instead of a normal body piece
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
@@ -549,6 +550,9 @@ snake_initialisation:
 
 	lda #STATE_START ; start game of at the playing state
 	sta gamestate
+
+	lda #0
+	sta can_spawn_fat
 
 	;ready for mainloop
 	jmp main
@@ -934,7 +938,19 @@ END_TAIL_INDEX_CHANGE:
 
 
 	; Logic for the type of body piece to spawn
-	lda background_placement_idx
+	ldx background_placement_idx
+
+	lda can_spawn_fat
+	cmp #0
+	beq :+
+		ldy #6
+		sty can_spawn_fat
+	:
+	clc
+	txa
+	adc can_spawn_fat
+	ldy #0
+	sty can_spawn_fat
 
 	; spawn it into the snake_grid
 	ldy #0	;indirect address needs an offset even if 0
@@ -1760,22 +1776,6 @@ CHECK_TAIL_DOWN:
 .endproc
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ;*****************************************************************
 ; Apple //Kaat
 ;*****************************************************************
@@ -1955,9 +1955,9 @@ no_overlap:
 	jsr apple_overlap
 	bcc no_pickup ; carry clear -> head isn't touching the apple
 		
-		; let the tail wait for a full cell
+		; let head spawn a fat piece
 		lda #1
-		sta activate_tail_delay
+		sta can_spawn_fat
 		; 
 
 		jsr add_score ; picked up an apple -> add to score
