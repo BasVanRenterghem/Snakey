@@ -84,6 +84,8 @@ BACKGROUND_BODY_DOWN_RIGHT = 7
 BACKGROUND_BODY_UP_LEFT = 8
 BACKGROUND_BODY_UP_RIGHT = 9
 
+BACKGROUND_BODY_FAT_FIRST = 10
+
 
 ; gamestate indices
 STATE_START		= 0
@@ -165,7 +167,6 @@ direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
 
 can_tail_move: 				.res 1 ; indicates if the tail can move, used during fruit consumption
-activate_tail_delay:		.res 1 ;
 
 background_placement_idx:	.res 1 ; save the sprite that the head will place.
 can_spawn_fat:				.res 1 ; if enabled, this will spawn a fat piece instead of a normal body piece
@@ -1489,14 +1490,6 @@ CHECK_HEAD_CELL_ENTER:
 		sta can_tail_move
 		rts
 	:
-
-	lda activate_tail_delay ; check if we should deactivate movement
-	cmp #0
-	beq :+ ; if deactivated, we first move onto the cell, and lock it off next time we enter the cell
-		lda #0
-		sta activate_tail_delay
-		sta can_tail_move
-	:
 	jsr tail_read_body
 	jsr tail_remove_body_piece
 	
@@ -1644,6 +1637,14 @@ RETURN_CORNER_CHECK:
 	tay
 
 	tya
+	cmp #BACKGROUND_BODY_FAT_FIRST
+	bcc :+
+		ldx #0
+		stx can_tail_move
+		clc
+		sbc #5
+		tay
+	:
 	cmp #BACKGROUND_BODY_HORIZONTAL
 	beq CHECK_TAIL_FAILED
 	cmp #BACKGROUND_BODY_VERTICAL
