@@ -145,7 +145,8 @@ score_hundreds:				.res 1 ; holds score in hundreds, tens and units seperate, ea
 score_tens: 				.res 1  
 score_units:     			.res 1
 
-current_screen_state: .res 1 ; Current Screen value. 0 => Start Screen, 1 => Game Screen, 2 => Pause Screen
+current_screen_state: .res 1 ; Current Screen value. 0 => Start Screen, 1 => Game Screen, 2 => Pause Screen, 3 => Game Over Screen, 4 => transition
+skip_mainloop: .res 1 ;If set to one, ends the mainloop early (after checking for inputs to change the screen)
 
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
@@ -172,7 +173,7 @@ snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls)
 .segment "CODE"
 ; ppu_wait_update: waits until next NMI, turns rendering on (if not already), uploads OAM, palette, and nametable update to PPU
 .proc ppu_wait_update
-	lda #1 ;settign to 1 as that means I want an update
+	lda #1 ;setting to 1 as that means I want an update
 	sta nmi_ready
 	loop:
 		lda nmi_ready ;nmi will get called and return 0 if it happened
@@ -448,6 +449,7 @@ paletteloop:
 
 	; overwrite nametable TODO needs startscreen instead
 	jsr background_init
+	jsr init_start_screen
 
 	; resetting scroll to make sure we work with no offset
 	lda PPU_STATUS          ; reset the write latch
@@ -497,6 +499,7 @@ paletteloop:
  	
 	lda #0
 	sta current_screen_state ; screen is set to start screen
+
  	; get the screen to render first
  	jsr ppu_wait_update
 
@@ -520,11 +523,15 @@ paletteloop:
  	; read the gamepad
  	jsr gamepad_poll
 
-	jsr CHECK_SWITCH_SCREEN
-	lda current_screen_state
-	eor #0
-	beq skip_update
+	jsr check_screen_input ; checks the input for changing the screen
 
+	jsr set_scroll_to_start
+	jsr set_scroll_to_game
+
+	lda skip_mainloop ;check to see if the mainloop should be skipped => skips if variable is not 0
+	eor #0
+	bne skip_update ;skips the mainloop
+	
 	; reset has_head_moved
 	lda #0
     sta has_head_moved
@@ -1261,24 +1268,158 @@ RETURN:
  	rts
 .endproc
 
-.segment "CODE"
-.proc CHECK_SWITCH_SCREEN
-	lda current_screen_state ;Loads the current screen state into a
-	eor #0 ;Checks if the current screen state is the start screen
-	beq check_switch_input ;branches if the current screen is the start screen and checks for an input to switch the screen
-		rts
 
-check_switch_input:
+.segment "CODE"
+.proc check_screen_input
+	lda current_screen_state
+	;The player should only be able to change the screen under certain conditions 
+	;e.g. The Start screen can only be switched to if the player dies or if he exits through the pause menu
+
+	cmp #0 ;Checks if the current screen state is the start screen
+	beq handle_start_screen_input ;branches if the current screen is the start screen
+
+	rts
+
+handle_start_screen_input:
 	lda gamepad
 	cmp #PAD_START ;checks if the start button is pressed
 	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
 		rts
 
 switch_to_game:
-	lda #1 ;loads 1 into the accumulator which is the game screen state
+	lda #1
 	sta current_screen_state ;stores the game screen state into the current screen state variable
 		rts
+
 .endproc
+
+.segment "CODE"
+.proc init_start_screen
+	lda PPU_STATUS ; reset address latch
+  	lda #$28 ; set PPU address to $2800 (top left)
+  	sta PPU_VRAM_ADDRESS
+	
+	lda #13 ;start writting from the 13th column
+	ldy #6 ;start writting from the 6th row
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+	draw_snake_label:
+
+		lda #$53 ; sprite for S
+			sta PPU_VRAM_IO ; draws S
+
+		lda #$4E ; sprite for N
+			sta PPU_VRAM_IO ; draws N
+
+		lda #$41 ; sprite for A
+			sta PPU_VRAM_IO ; draws A
+			
+		lda #$4B ; sprite for K
+			sta PPU_VRAM_IO ; draws K
+
+		lda #$45 ; sprite for E
+			sta PPU_VRAM_IO ; draws E
+	
+
+	lda #1
+	sta skip_mainloop ;skips the mainloop => wait for start input
+
+	rts
+.endproc
+
+.segment "CODE"
+.proc set_scroll_to_start
+;checks is the current screen is the start screen
+	lda current_screen_state
+	cmp #0
+	beq scroll
+	rts
+
+;sets the scroll to the start screen
+scroll:
+	lda #0 ;set x Scroll
+	sta PPU_SCROLL ;store x scroll
+	lda #239 ;set y Scroll
+	sta PPU_SCROLL ;store y scroll
+	rts
+.endproc
+
+.segment "CODE"
+.proc transition_to_start_screen
+;TODO add transitions
+.endproc
+
+.segment "CODE"
+.proc set_scroll_to_game
+;checks is the current screen is the game screen
+	lda current_screen_state
+	cmp #1
+	beq scroll
+	rts
+
+;sets the scroll to the start screen
+scroll:
+	lda #0
+	sta PPU_SCROLL
+	lda #0
+	sta PPU_SCROLL
+
+continue_mainloop:
+	lda #0
+	sta skip_mainloop ;continues the full mainloop if set to 0
+	rts
+.endproc
+
+.segment "CODE"
+.proc draw_death_screen
+	lda PPU_STATUS ; reset address latch
+  	lda #$28 ; set PPU address to $2800 (top left)
+  	sta PPU_VRAM_ADDRESS
+
+	lda #12 ;start writting from the 12th column
+	ldy #6 ;start writting from the 6th row
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+	draw_snake_label:
+
+		lda #$59 ; sprite for Y
+			sta PPU_VRAM_IO ; draws Y
+
+		lda #$4F ; sprite for O
+			sta PPU_VRAM_IO ; draws O
+
+		lda #$55 ; sprite for U
+			sta PPU_VRAM_IO ; draws U
+
+		lda #$00 ; sprite for empty space
+		sta PPU_VRAM_IO ; draws space
+			
+		lda #$44 ; sprite for D
+			sta PPU_VRAM_IO ; draws D
+
+		lda #$49 ; sprite for I
+			sta PPU_VRAM_IO ; draws I
+
+		lda #$45 ; sprite for E
+			sta PPU_VRAM_IO ; draws E
+
+		lda #$44 ; sprite for D
+			sta PPU_VRAM_IO ; draws D
+	rts
+.endproc
+
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
 ;*****************************************************************
