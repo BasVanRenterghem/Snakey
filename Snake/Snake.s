@@ -95,9 +95,9 @@ APPLE_SPRITE_ATTRIBUTE      = oam + 10
 APPLE_SPRITE_X              = oam + 11
 
 ; Apple sprite values
-APPLE_TILE_INDEX = 3 ; which index of sprite we are using for the apple
-APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
-APPLE_SIZE = 8 ; sprites are 8x8 pixels
+APPLE_TILE_INDEX = 3 ; sprite 
+APPLE_ATTRIBUTES = %00000001 ; sprite palette 01
+APPLE_SIZE = 8 
 
 ;*****************************************************************
 ; Define NES cartridge Header
@@ -1410,11 +1410,9 @@ rng_seed:		.res 2 ;  Reserve 2 bytes (16 bit)
 	rts
 .endproc
 
-; apple on a random empty cell inside the grid
-; never on body piece / on snake head
+; apple on a random empty cell inside the grid (not on body/head)
 ; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
-; the apple sprite is placed on top of it
-; Uses: temp_pointer, temp_variable, grid_row, grid_column
+; the apple sprite placed on top
 .proc spawn_apple
 	; set which sprite and which palette the apple uses
 	lda #APPLE_TILE_INDEX
@@ -1446,7 +1444,7 @@ random_row:
 	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
 	sta APPLE_SPRITE_Y ; set Y
 
-	; make sure we didn't spawn on top of the snake head
+	; no spawn on top of snake head
 	jsr apple_overlap
 	bcs random_column ; carry set -> it overlaps, so pick a new location
 
