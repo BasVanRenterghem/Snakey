@@ -84,6 +84,9 @@ BACKGROUND_BODY_DOWN_RIGHT = 7
 BACKGROUND_BODY_UP_LEFT = 8
 BACKGROUND_BODY_UP_RIGHT = 9
 
+BACKGROUND_BODY_FAT_FIRST = 10
+
+
 ; gamestate indices
 STATE_START		= 0
 STATE_PLAYING	= 1
@@ -164,9 +167,9 @@ direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
 
 can_tail_move: 				.res 1 ; indicates if the tail can move, used during fruit consumption
-activate_tail_delay:		.res 1 ;
 
 background_placement_idx:	.res 1 ; save the sprite that the head will place.
+can_spawn_fat:				.res 1 ; if enabled, this will spawn a fat piece instead of a normal body piece
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
@@ -531,8 +534,9 @@ paletteloop:
  	; get the screen to render
  	jsr ppu_wait_update
 
-snake_initialisation:
- 	lda #PAD_U ;set up base directions
+
+snake_initialisation: ;initializations of the snake variables
+ 	lda #PAD_U ;set up as the beginning direction
  	sta direction
 	sta tail_direction
 	sta new_direction
@@ -545,6 +549,9 @@ snake_initialisation:
 
 	lda #STATE_START ; start game of at the playing state
 	sta gamestate
+
+	lda #0
+	sta can_spawn_fat ;do not allow a fat piece to spawn right of the bat
 
 	;ready for mainloop
 	jmp main
@@ -565,22 +572,23 @@ snake_initialisation:
 	; read the gamepad
  	jsr gamepad_poll
 
-	lda gamestate
+	
+	lda gamestate ; check the gamestate and branch accordingly
 		cmp #STATE_START
-		beq start_state_func
+		beq start_state_handler
 
 		cmp #STATE_PLAYING
-		beq playing_state_func
+		beq playing_state_handler
 
 		cmp #STATE_PAUSED
-		beq pause_state_func
+		beq pause_state_handler
 
 		cmp #STATE_DEAD
-		beq dead_state_func
+		beq dead_state_handler
 
 		jmp end_of_mainloop
 
-playing_state_func:
+playing_state_handler: ; the gamestate of the main gameloop
 	; Check the control inputs
 	jsr control_check
 	
@@ -590,6 +598,8 @@ playing_state_func:
 	; Handle the snake movement
 	jsr movement
 
+	
+	;if the tail can move, we allow movement. 
 	lda can_tail_move
 	cmp #1
 	bne :+
@@ -606,15 +616,15 @@ playing_state_func:
 	jsr cell_entered
 	jmp end_of_mainloop
 
-dead_state_func:
+dead_state_handler:
 	lda #%00011111
     sta PPU_MASK
 	jmp end_of_mainloop
 
-pause_state_func:
+pause_state_handler:
 	jmp end_of_mainloop
 
-start_state_func:
+start_state_handler:
 	lda #STATE_PLAYING
 	sta gamestate
 	jmp end_of_mainloop
@@ -798,62 +808,69 @@ restore_registers:
 
 ;*****************************************************************
 ; Tail should change index based on its direction
+; This code is heavily based off of sacha's head index change with some minor tweaks:
+; a big comparison in the beginning for the direction and a check if it is 
+; allowed to move
 ;*****************************************************************
 .segment "CODE"
 .proc tail_index_change
 
+; check if the tail is allowed to move
 lda can_tail_move
 cmp #1
 beq :+
 	jmp end_tail_index_change
 :
 
+;check the tail direction and jump accordingly
+lda tail_direction
+cmp #PAD_L
+beq check_t_index_left
+cmp #PAD_R
+beq check_t_index_right
+cmp #PAD_U
+beq check_t_index_up
+cmp #PAD_D
+beq check_t_index_down
+
+
+jmp end_tail_index_change
+
+
 check_t_index_left:
-	lda tail_direction
-	and #PAD_L
-	beq check_t_index_right
-		lda current_tail_index
-		bne :+ ;if zero flag is 0, branch out
-			dec current_tail_index + 1	; else decrease +1 adress also
-		:
-		dec current_tail_index
-		jmp end_tail_index_change
+	lda current_tail_index
+	bne :+ ;if zero flag is 0, branch out
+		dec current_tail_index + 1	; else decrease +1 adress also
+	:
+	dec current_tail_index
+	jmp end_tail_index_change
 
 check_t_index_right:
-	lda tail_direction
-	and #PAD_R
-	beq check_t_index_up
-		inc current_tail_index
-		bne end_tail_index_change
-			inc current_tail_index + 1 ; else we also increase high byte
-		:
-		jmp end_tail_index_change
+	inc current_tail_index
+	bne end_tail_index_change
+		inc current_tail_index + 1 ; else we also increase high byte
+	:
+	jmp end_tail_index_change
 
 check_t_index_up:
-	lda tail_direction
-	and #PAD_U
-	beq check_t_index_down
-		lda current_tail_index
-    	sec
-    	sbc #SNAKE_GRID_COLUMNS
-    	sta current_tail_index
-    	lda current_tail_index + 1
-    	sbc #0	; if we had less than 30 in low byte -> carry was set to 0 -> substracting WITH 0 as carry -> substracts high byte with 1
-    	sta current_tail_index + 1
-		jmp end_tail_index_change
+	lda current_tail_index
+	sec
+	sbc #SNAKE_GRID_COLUMNS
+	sta current_tail_index
+	lda current_tail_index + 1
+	sbc #0	; if we had less than 30 in low byte -> carry was set to 0 -> substracting WITH 0 as carry -> substracts high byte with 1
+	sta current_tail_index + 1
+	jmp end_tail_index_change
 
 check_t_index_down:
-	lda tail_direction
-	and #PAD_D
-	beq end_tail_index_change 
-		lda current_tail_index
-    	clc
-    	adc #SNAKE_GRID_COLUMNS
-    	sta current_tail_index
-    	lda current_tail_index + 1
-    	adc #0 ; if we added more than 256 to low byte -> overflow and carry is set -> add WITH 1 as carry -> adds 1 to high byte
-    	sta current_tail_index + 1
-		jmp end_tail_index_change
+	lda current_tail_index
+	clc
+	adc #SNAKE_GRID_COLUMNS
+	sta current_tail_index
+	lda current_tail_index + 1
+	adc #0 ; if we added more than 256 to low byte -> overflow and carry is set -> add WITH 1 as carry -> adds 1 to high byte
+	sta current_tail_index + 1
+	jmp end_tail_index_change
 
 end_tail_index_change:
 	rts
@@ -861,6 +878,8 @@ end_tail_index_change:
 
 ;*****************************************************************
 ; Body Piece Removal by Tail
+; the exact code for placing a body piece on the head by Sacha, except it guarantees an empty
+; piece placement.
 ; Uses : temp_variable, temp_pointer
 ;*****************************************************************
 .segment "CODE"
@@ -876,6 +895,7 @@ end_tail_index_change:
     adc current_tail_index + 1
     sta temp_pointer + 1
 
+	; store an empty cell piece
     lda #BACKGROUND_EMPTY_INDEX
 
 	; spawn it into the snake_grid
@@ -914,8 +934,24 @@ end_tail_index_change:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-	; Logic for the type of body piece to spawn
-	lda background_placement_idx
+	; store our next body piece into X
+	ldx background_placement_idx
+
+	lda can_spawn_fat ; we check the bool if we ate a fruit ( spawn a fat piece )
+	cmp #0 ; if it is 0, we skip this
+	beq :+
+		ldy #6 ;we load 6 into our Y register
+		sty can_spawn_fat
+	:
+	clc ; clear the carry
+	txa ; we load our new piece from x into a
+	adc can_spawn_fat 	; we add our can_spawn_fat to our A -> if fat piece wasnt created
+						; it will add a 0, else it will add a 6 (and jump over all the normal
+						; pieces to the fat piece with the same directions)
+						; this requires the fat piece to be ordered the same way
+						; in the sprite sheet as the normal body pieces.
+	ldy #0 
+	sty can_spawn_fat ;we then reset our fat piece back to 0
 
 	; spawn it into the snake_grid
 	ldy #0	;indirect address needs an offset even if 0
@@ -1157,7 +1193,7 @@ init_row:
     adc #0					; if overflowed -> carry flag is 1 ->  addition with extra +1
     sta temp_pointer + 1
 
-    ; Return 16-bit index
+    ; return 16-bit index
     ldx temp_pointer		; low byte in x
     ldy temp_pointer + 1	; high byte in y
     rts
@@ -1168,20 +1204,23 @@ invalid_position:
     rts
 .endproc
 
+
+
 ;*****************************************************************
 ; Handle the direction for each of the controls
 ;*****************************************************************
 .segment "CODE"
 .proc control_check
-
+; Originally designed by Sacha
 control_check_left:
-	lda direction
-	and #PAD_R
+	lda direction ; load direction into A
+	and #PAD_R ; compare with the right side
+	; if it is going right, we cannot handle the left function, snake can not backtrack.
 	bne control_check_right
 	 	lda gamepad
-	 	and #PAD_L
+	 	and #PAD_L ; check if the button press was the left button
 	 	beq control_check_right
-			lda #PAD_L;
+			lda #PAD_L; we store our left button into new_direction
 			sta new_direction;
 
 control_check_right:
@@ -1213,6 +1252,7 @@ control_check_down:
  		beq end_control_check
 			lda #PAD_D;
 			sta new_direction;
+
 
 end_control_check:
  	rts
@@ -1356,67 +1396,66 @@ poll_loop:
 
 .segment "CODE"
 .proc movement
-check_move_left:
-  lda direction
- 	and #PAD_L
- 	beq check_move_right
- 		; direction is set to left:
- 		lda SNAKE_HEAD_SPRITE_X ; get current X
- 		cmp #0
- 		beq return_from_movement
- 		sec
- 		sbc #1
- 		sta SNAKE_HEAD_SPRITE_X ; change X to the left
+look_for_direction:
+	lda direction
+	cmp #PAD_L
+	beq check_move_left
+	cmp #PAD_R
+	beq check_move_right
+	cmp #PAD_U
+	beq check_move_up
+	cmp #PAD_D
+	beq check_move_down
 
-		jmp return_from_movement
+
+check_move_left:
+	; direction is set to left:
+	lda SNAKE_HEAD_SPRITE_X ; get current X
+	sec ; set carry for a specific substraction ( A - M - inverse C)
+	sbc #1 ; move the x pos 1 to the left
+	sta SNAKE_HEAD_SPRITE_X ; store it into the head X
+
+	jmp return
 
 check_move_right:
- 	lda direction
- 	and #PAD_R
- 	beq check_move_up
- 		; direction is set to right:
- 		lda SNAKE_HEAD_SPRITE_X ; get current X
- 		cmp #248
- 		beq return_from_movement
- 		clc
- 		adc #1
- 		sta SNAKE_HEAD_SPRITE_X ; change X to the left
+	; direction is set to right:
+	lda SNAKE_HEAD_SPRITE_X
+	clc
+	adc #1
+	sta SNAKE_HEAD_SPRITE_X
 
-		jmp return_from_movement
+	jmp return
 
 check_move_up:
- ;code added to allow up and down movement
-	lda direction
-	and #PAD_U
-	beq check_move_down
-		; direction is set to up:
-		lda SNAKE_HEAD_SPRITE_Y ; get current Y
-		cmp #0
-		beq return_from_movement
-		sec
-		sbc #1
-		sta SNAKE_HEAD_SPRITE_Y
+	lda SNAKE_HEAD_SPRITE_Y
+	sec
+	sbc #1
+	sta SNAKE_HEAD_SPRITE_Y
 
-		jmp return_from_movement
+	jmp return
 
 check_move_down:
-	lda direction
-	and #PAD_D
-	beq return_from_movement
-		; direction is set to down:
-		lda SNAKE_HEAD_SPRITE_Y
-		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-		beq return_from_movement
-		clc
-		adc #1
-		sta SNAKE_HEAD_SPRITE_Y
+	lda SNAKE_HEAD_SPRITE_Y
+	clc
+	adc #1
+	sta SNAKE_HEAD_SPRITE_Y
 
-return_from_movement:
+	jmp return
+
+return:
  	rts
 .endproc
 
+;*****************************************************************
+; The check used if the head fully entered a cell.
+; if it has: this will let the tail read a new piece, let the head place a piece,
+; redecide if the tail can move until next cell enter check and let the tail 
+; remove the piece it has read.
+;*****************************************************************
+
 .segment "CODE"
 .proc cell_entered
+
 check_head_cell_enter:
 	;Check if y pos is completely in cell
 	lda SNAKE_HEAD_SPRITE_Y
@@ -1430,6 +1469,7 @@ check_head_cell_enter:
 	cmp #0
 	bne return_cell_enter_check
 
+
 	jsr prepare_body_piece
 
 	lda can_tail_move ;check if we can move the tail
@@ -1439,60 +1479,55 @@ check_head_cell_enter:
 		sta can_tail_move
 		rts
 	:
-
-	lda activate_tail_delay ; check if we should deactivate movement
-	cmp #0
-	beq :+ ; if deactivated, we first move onto the cell, and lock it off next time we enter the cell
-		lda #0
-		sta activate_tail_delay
-		sta can_tail_move
-	:
 	jsr tail_read_body
 	jsr tail_remove_body_piece
 	
+
 return_cell_enter_check:
 	rts
 .endproc
 
 ;*****************************************************************
-; the code for handling checks if a cell has been fully entered or not
+; the code for placing a body piece
 ;*****************************************************************
 .segment "CODE"
 .proc prepare_body_piece
 	lda new_direction
 	cmp direction
-	beq flatten_body_piece
+	beq flatten_body_piece ; if the new and old direction are the same, we place a fat piece
 
 
 	;store the new_direction into direction
-	jsr corner_piece_placement
+	jsr corner_piece_placement ; we look for a corner piece and save it in A
 	jmp add_general_piece
 
 flatten_body_piece:
-	lda #PAD_D
+	lda #PAD_D ; first we check for both the up and down direction
 	clc
 	adc #PAD_U
-	and direction
+	and direction ; if its neither up or down, we store a horizontal piece in A
 	beq :+
-		lda #BACKGROUND_BODY_VERTICAL
+		lda #BACKGROUND_BODY_VERTICAL ; else A gets a vertical piece
 		jmp add_general_piece
 	:
 	lda #BACKGROUND_BODY_HORIZONTAL
 	jmp add_general_piece
 
-add_general_piece: ; REQUIRES A BODY PIECE STORED IN A
+add_general_piece: ; REQUIRES A BODY PIECE STORED IN A -> general code used for placing the piece
 	sta background_placement_idx ; whatever piece is in A, save it to this label
 	lda new_direction ; save the new direction, and write it to the current direction
 	sta direction
 	rts
 .endproc
 
-;
-;
-;
+;*****************************************************************
+; We place the corner piece depending on both the snake's direction and the new direction
+; this fills A up with a body piece. 
+;*****************************************************************
 .segment "CODE"
 .proc corner_piece_placement
-check_for_corner:
+
+check_for_angle: ;we first check our past direction and branch accordingly
 	lda direction
 	cmp #PAD_U
 	beq check_last_up
@@ -1503,6 +1538,7 @@ check_for_corner:
 	cmp #PAD_R
 	beq check_last_right
 	jmp check_last_failed
+
 
 check_last_up:
 	;check conditions for last direction being up
@@ -1518,6 +1554,7 @@ check_last_up:
 	lda #BACKGROUND_BODY_DOWN_LEFT ; save the DOWN-LEFT piece in a
 	jmp return_corner_check ; add the piece
 
+
 check_last_down:
 	lda new_direction
 	cmp #PAD_R
@@ -1530,6 +1567,7 @@ check_last_down:
 	beq check_last_failed 
 	lda #BACKGROUND_BODY_UP_RIGHT
 	jmp return_corner_check 
+
 
 check_last_left:
 	lda new_direction
@@ -1544,6 +1582,7 @@ check_last_left:
 	lda #BACKGROUND_BODY_DOWN_RIGHT
 	jmp return_corner_check 
 
+
 check_last_right:
 	lda new_direction
 	cmp #PAD_D 
@@ -1557,6 +1596,7 @@ check_last_right:
 	lda #BACKGROUND_BODY_DOWN_LEFT
 	jmp return_corner_check 
 
+
 check_last_failed:
 	lda #BACKGROUND_WALL_INDEX
 	jmp return_corner_check
@@ -1565,11 +1605,12 @@ return_corner_check:
 	rts
 .endproc
 
-;
-;
-;
+;*****************************************************************
+; Let the tail read the body part to decide on a new direction
+;*****************************************************************
 .segment "CODE"
 .proc tail_read_body
+	;First we save the snake tail piece position in temp pointer to get the grid idx
 	clc
     lda #<snake_grid
     adc current_tail_index
@@ -1581,10 +1622,21 @@ return_corner_check:
 	ldy #0
 	lda (temp_pointer), y
 
-	; rts
-	tay
+	; store the grid value where the temp pointer is pointing at into y
+	tay 
 
-	tya
+	tya ; store the grid cell value back in a for comparisons
+	cmp #BACKGROUND_BODY_FAT_FIRST
+	bcc :+ ; we compare with the first fat value, if it is less we skip this part
+		ldx #0 
+		stx can_tail_move ;we set the tail_move bool to  false
+		sec
+		sbc #6 ; we substract 6 from the body piece to fall back to the original body piece to getthe new direction out
+		tay 
+	:
+
+	; Here we check if the tail sees either a vertical, horizontal or an empty cell
+	; in such cases we dont change the direction and let it simply continue
 	cmp #BACKGROUND_BODY_HORIZONTAL
 	beq check_tail_failed
 	cmp #BACKGROUND_BODY_VERTICAL
@@ -1592,6 +1644,7 @@ return_corner_check:
 	cmp #BACKGROUND_EMPTY_INDEX
 	beq check_tail_failed
 
+	; Here we handle the checks for each direction, and then jump into the corresponding label.
 	lda tail_direction
 	cmp #PAD_U
 	beq check_tail_up
@@ -1600,12 +1653,13 @@ return_corner_check:
 	cmp #PAD_L
 	beq check_tail_left
 	cmp #PAD_R
-	beq CHECK_TAIL_RIGHT
+	beq check_tail_right
 	jmp check_tail_failed
 
 
 check_tail_up:
-	;check conditions for last direction being up
+	; check conditions for last direction being up ->means the next body piece can either 
+	; be DOWN-RIGHT or DOWN-LEFT, depending on the piece we will change the tail-dir accordingly
 	tya ; load direction
 	cmp #BACKGROUND_BODY_DOWN_RIGHT ; check if it is going left
 	beq :+ ; if it is not going left, check the right side instead
@@ -1614,7 +1668,7 @@ check_tail_up:
 	
 	:
 	cmp #BACKGROUND_BODY_DOWN_LEFT
-	beq check_tail_failed
+	beq check_tail_failed ; if not the right side, a bug has happened and we keep the same direction
 	lda #PAD_R
 	jmp check_tail_succes
 
@@ -1645,7 +1699,7 @@ check_tail_left:
 	lda #PAD_U
 	jmp check_tail_succes
 
-CHECK_TAIL_RIGHT:
+check_tail_right:
 	tya
 	cmp #BACKGROUND_BODY_UP_LEFT
 	beq :+
@@ -1659,57 +1713,68 @@ CHECK_TAIL_RIGHT:
 	jmp check_tail_succes
 
 
-check_tail_succes:
+check_tail_succes: ;the new direction, which was loaded into a, will now be stored into the tail direction
 	sta tail_direction
 	rts
 
-check_tail_failed:
+check_tail_failed: ; this is used for a return on branches
 	rts
 
 .endproc
+
+;*****************************************************************
+; Move the tail by the tail_direction, this moves seperately from the head
+; but with the same speed as the head.
+;*****************************************************************
 
 .segment "CODE"
 .proc tail_movement
+
+; first we check the direction and branch accordingly into a different label
 lda tail_direction
 cmp #PAD_L
-beq check_tail_left_move
+beq move_tail_left
 cmp #PAD_R
-beq check_tail_right_move
+beq move_tail_right
 cmp #PAD_U
-beq check_tail_up_move
+beq move_tail_up
 cmp #PAD_D
-beq check_tail_down_move
+beq move_tail_down
 
-rts
+rts ; no direction found
 
-check_tail_left_move:
-	lda SNAKE_TAIL_SPRITE_X
-	sec
-	sbc #1
-	sta SNAKE_TAIL_SPRITE_X
+move_tail_left: ; if going left
+	lda SNAKE_TAIL_SPRITE_X ;we load our current tail x position into a
+	sec ; we set our carry for exact substraction
+	sbc #1 ; we substract 1 from the x position -> going left
+	sta SNAKE_TAIL_SPRITE_X ; we store our new position back
 	rts
 
-check_tail_right_move:
+
+move_tail_right:
 	lda SNAKE_TAIL_SPRITE_X
 	clc
 	adc #1
 	sta SNAKE_TAIL_SPRITE_X
 	rts
 
-check_tail_up_move:
+
+move_tail_up:
 	lda SNAKE_TAIL_SPRITE_Y
 	sec
 	sbc #1
 	sta SNAKE_TAIL_SPRITE_Y
 	rts
 
-check_tail_down_move:
+
+move_tail_down:
 	lda SNAKE_TAIL_SPRITE_Y
 	clc
 	adc #1
 	sta SNAKE_TAIL_SPRITE_Y
 	rts
 .endproc
+
 
 ;*****************************************************************
 ; Apple //Kaat
@@ -1886,9 +1951,9 @@ no_overlap:
 	jsr apple_overlap
 	bcc no_pickup ; carry clear -> head isn't touching the apple
 		
-		; let the tail wait for a full cell
+		; let head spawn a fat piece
 		lda #1
-		sta activate_tail_delay
+		sta can_spawn_fat
 		; 
 
 		jsr add_score ; picked up an apple -> add to score
@@ -1906,11 +1971,26 @@ no_pickup:
 
 
 ;*****************************************************************
-; Check Current Cell
+; code for checking current cell -> By Bas (except for death)
 ;*****************************************************************
 .segment "CODE"
 .proc check_death
-store_temp_ptr:
+
+check_x_out_of_borders: ;first check if the x pos is out of the borders
+	lda SNAKE_HEAD_SPRITE_X ; get current X
+	cmp #7 ; this corresponded with the border after repeated trial and error
+	beq dead
+	cmp #241 ; this corresponded with the border after repeated trial and error
+	beq dead
+
+check_y_out_of_borders: ;second check is for the y value being in/out of the borders 
+	lda SNAKE_HEAD_SPRITE_Y ; get current Y
+	cmp #6 ; this corresponded with the border after repeated trial and error
+	beq dead
+	cmp #208 ; this corresponded with the border after repeated trial and error
+	beq dead
+
+store_temp_ptr: ; save the current cell into temp pointer
 	clc
     lda #<snake_grid
     adc current_head_index
@@ -1919,28 +1999,15 @@ store_temp_ptr:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-check_x_out_of_borders:
-	lda SNAKE_HEAD_SPRITE_X ; get current X
-	cmp #7
-	beq dead
-	cmp #241
-	beq dead
 
-check_y_out_of_borders:
-	lda SNAKE_HEAD_SPRITE_Y ; get current Y
-	cmp #6
-	beq dead
-	cmp #208 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-	beq dead
-
-check_cell:
+check_cell: ; we then check and see what the current cell is
 	ldy #0
 	lda (temp_pointer), y
-	cmp #BACKGROUND_EMPTY_INDEX
+	cmp #BACKGROUND_EMPTY_INDEX ;if it is the background, we return early
 	bne :+
 		rts ; we return because we did not die.
 	:
-	cmp #BACKGROUND_FRUIT_INDEX
+	cmp #BACKGROUND_FRUIT_INDEX ;if not the fruit, or an empty cell, the snake should die.
 	bne dead
 		rts;
 
