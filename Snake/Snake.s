@@ -149,9 +149,10 @@ APPLE_SPRITE_ATTRIBUTE      = oam + 10
 APPLE_SPRITE_X              = oam + 11
 
 ; Apple sprite values
-APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
-APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
-APPLE_SIZE = 8 ; sprites are 8x8 pixels
+;APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
+APPLE_TILE_INDEX = 3 ; sprite 
+APPLE_ATTRIBUTES = %00000001 ; sprite palette 01
+APPLE_SIZE = 8 
 
 ;Teleport point data
 TELEPORT_POINT_Y			= oam + 12
@@ -2223,33 +2224,35 @@ move_tail_down:
 
 ; random_grid_position: random cell inside the grid, as sprite pixel position ; used by spawn_apple and grass_sprites_init
 ; Output: X = pixel X (column 0-29), A = pixel Y (row 0-25) ; Uses: A, X, Y (random overwrites Y)
-.proc random_grid_position
-random_column:
-	jsr random
-	and #%00011111 ; 0-31
-	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
-	bcs random_column ; so try again with a new number
-	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
-	asl
-	asl ; no clc needed: the column is < 32, so only 0 bits were shifted out -> carry is clear
-	adc #SNAKE_GRID_START_X ; skip the left wall
-	tax ; X = pixel X (random keeps X)
-
-random_row:
-	jsr random
-	and #%00011111 ; 0-31
-	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
-	bcs random_row ; so try again with a new number
-	asl ; x8 -> pixel offset of the row
-	asl
-	asl ; (carry is clear, same as the column)
-	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
-	rts ; A = pixel Y
+;.proc random_grid_position
+;random_column:
+;	jsr random
+;	and #%00011111 ; 0-31
+;	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+;	bcs random_column ; so try again with a new number
+;	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+;	asl
+;	asl ; no clc needed: the column is < 32, so only 0 bits were shifted out -> carry is clear
+;	adc #SNAKE_GRID_START_X ; skip the left wall
+;	tax ; X = pixel X (random keeps X)
+;random_row:
+;	jsr random
+;	and #%00011111 ; 0-31
+;	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+;	bcs random_row ; so try again with a new number
+;	asl ; x8 -> pixel offset of the row
+;	asl
+;	asl ; (carry is clear, same as the column)
+;	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+;	rts ; A = pixel Y
 .endproc
 
 ; apple on a random empty cell inside the grid ; never on body piece / on snake head
 ; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
 ; the apple sprite is placed on top of it ; Uses: temp_pointer, temp_variable, grid_row, grid_column
+; apple on a random empty cell inside the grid (not on body/head)
+; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
+; the apple sprite placed on top
 .proc spawn_apple
 	; set which sprite and which palette the apple uses
 	lda #APPLE_TILE_INDEX
@@ -2262,7 +2265,7 @@ random_column:
 	stx APPLE_SPRITE_X ; set X
 	sta APPLE_SPRITE_Y ; set Y
 
-	; make sure we didn't spawn on top of the snake head
+	; no spawn on top of snake head
 	jsr apple_overlap
 	bcs random_column ; carry set -> it overlaps, so pick a new location
 
