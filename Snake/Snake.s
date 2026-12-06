@@ -1655,86 +1655,86 @@ return_corner_check:
 	; Here we check if the tail sees either a vertical, horizontal or an empty cell
 	; in such cases we dont change the direction and let it simply continue
 	cmp #BACKGROUND_BODY_HORIZONTAL
-	beq CHECK_TAIL_FAILED
+	beq check_tail_failed
 	cmp #BACKGROUND_BODY_VERTICAL
-	beq CHECK_TAIL_FAILED
+	beq check_tail_failed
 	cmp #BACKGROUND_EMPTY_INDEX
-	beq CHECK_TAIL_FAILED
+	beq check_tail_failed
 
 	; Here we handle the checks for each direction, and then jump into the corresponding label.
 	lda tail_direction
 	cmp #PAD_U
-	beq CHECK_TAIL_UP
+	beq check_tail_up
 	cmp #PAD_D
-	beq CHECK_TAIL_DOWN
+	beq check_tail_down
 	cmp #PAD_L
-	beq CHECK_TAIL_LEFT
+	beq check_tail_left
 	cmp #PAD_R
-	beq CHECK_TAIL_RIGHT
-	jmp CHECK_TAIL_FAILED
+	beq check_tail_right
+	jmp check_tail_failed
 
 
-CHECK_TAIL_UP:
+check_tail_up:
 	; check conditions for last direction being up ->means the next body piece can either 
 	; be DOWN-RIGHT or DOWN-LEFT, depending on the piece we will change the tail-dir accordingly
 	tya ; load direction
 	cmp #BACKGROUND_BODY_DOWN_RIGHT ; check if it is going left
 	beq :+ ; if it is not going left, check the right side instead
 	lda #PAD_L ; save the DOWN-RIGHT body shape
-	jmp CHECK_TAIL_SUCCES ; Add the piece
+	jmp check_tail_succes ; Add the piece
 	
 	:
 	cmp #BACKGROUND_BODY_DOWN_LEFT
-	beq CHECK_TAIL_FAILED ; if not the right side, a bug has happened and we keep the same direction
+	beq check_tail_failed ; if not the right side, a bug has happened and we keep the same direction
 	lda #PAD_R
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 
 
-CHECK_TAIL_DOWN:
+check_tail_down:
 	tya
 	cmp #BACKGROUND_BODY_UP_LEFT
 	beq :+
 	lda #PAD_R
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 	
 	:
 	cmp #BACKGROUND_BODY_UP_RIGHT
-	beq CHECK_TAIL_FAILED
+	beq check_tail_failed
 	lda #PAD_L
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 
-CHECK_TAIL_LEFT:
+check_tail_left:
 	tya
 	cmp #BACKGROUND_BODY_UP_RIGHT
 	beq :+
 	lda #PAD_D
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 	
 	:
 	cmp #BACKGROUND_BODY_DOWN_RIGHT
-	beq CHECK_TAIL_FAILED
+	beq check_tail_failed
 	lda #PAD_U
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 
-CHECK_TAIL_RIGHT:
+check_tail_right:
 	tya
 	cmp #BACKGROUND_BODY_UP_LEFT
 	beq :+
 	lda #PAD_D
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 	
 	:
 	cmp #BACKGROUND_BODY_DOWN_LEFT
-	beq CHECK_TAIL_FAILED
+	beq check_tail_failed
 	lda #PAD_U
-	jmp CHECK_TAIL_SUCCES
+	jmp check_tail_succes
 
 
-CHECK_TAIL_SUCCES: ;the new direction, which was loaded into a, will now be stored into the tail direction
+check_tail_succes: ;the new direction, which was loaded into a, will now be stored into the tail direction
 	sta tail_direction
 	rts
 
-CHECK_TAIL_FAILED: ; this is used for a return on branches
+check_tail_failed: ; this is used for a return on branches
 	rts
 
 .endproc
@@ -1750,17 +1750,17 @@ CHECK_TAIL_FAILED: ; this is used for a return on branches
 ; first we check the direction and branch accordingly into a different label
 lda tail_direction
 cmp #PAD_L
-beq CHECK_TAIL_LEFT
+beq move_tail_left
 cmp #PAD_R
-beq CHECK_TAIL_RIGHT
+beq move_tail_right
 cmp #PAD_U
-beq CHECK_TAIL_UP
+beq move_tail_up
 cmp #PAD_D
-beq CHECK_TAIL_DOWN
+beq move_tail_down
 
 rts ; no direction found
 
-CHECK_TAIL_LEFT: ; if going left
+move_tail_left: ; if going left
 	lda SNAKE_TAIL_SPRITE_X ;we load our current tail x position into a
 	sec ; we set our carry for exact substraction
 	sbc #1 ; we substract 1 from the x position -> going left
@@ -1768,7 +1768,7 @@ CHECK_TAIL_LEFT: ; if going left
 	rts
 
 
-CHECK_TAIL_RIGHT:
+move_tail_right:
 	lda SNAKE_TAIL_SPRITE_X
 	clc
 	adc #1
@@ -1776,7 +1776,7 @@ CHECK_TAIL_RIGHT:
 	rts
 
 
-CHECK_TAIL_UP:
+move_tail_up:
 	lda SNAKE_TAIL_SPRITE_Y
 	sec
 	sbc #1
@@ -1784,7 +1784,7 @@ CHECK_TAIL_UP:
 	rts
 
 
-CHECK_TAIL_DOWN:
+move_tail_down:
 	lda SNAKE_TAIL_SPRITE_Y
 	clc
 	adc #1
