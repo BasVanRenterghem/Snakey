@@ -86,7 +86,6 @@ BACKGROUND_BODY_UP_RIGHT = 9
 
 BACKGROUND_BODY_FAT_FIRST = 10
 
-
 ; gamestate indices
 STATE_START		= 0
 STATE_PLAYING	= 1
@@ -186,6 +185,9 @@ score_hundreds:				.res 1 ; holds score in hundreds, tens and units seperate, ea
 score_tens: 				.res 1  
 score_units:     			.res 1
 
+sfx_track:					.res 1 ; temp variable used to set the current sfx nr you wnat to play
+sfx_current_channel:		.res 1 ; current channel for sfx, updates between 0 and 1
+
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -203,6 +205,30 @@ palette: .res 32 ; current palette buffer
 nmi_changed_tiles_queue: .res GRID_TILE_UPDATES_MAX_OFFSET ; 10 entries × 3 bytes (tile index + 16-bit PPU address)
 
 snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding) 
+
+
+; ADD FAMISTUDIO ENGINE INTO PROGRAM
+.segment "CODE"
+; set that we will configure instead of famistudio engine
+FAMISTUDIO_CFG_EXTERNAL = 1 
+; enable sfx
+FAMISTUDIO_CFG_SFX_SUPPORT = 1
+FAMISTUDIO_CFG_SFX_STREAMS = 2
+; TODO required features for "music.s", dependant on songtable
+FAMISTUDIO_USE_SLIDE_NOTES = 1
+FAMISTUDIO_USE_ARPEGGIO = 1
+
+;defines famistudios zeropage, ram and program
+.define FAMISTUDIO_CA65_ZP_SEGMENT   ZEROPAGE
+.define FAMISTUDIO_CA65_RAM_SEGMENT  BSS
+.define FAMISTUDIO_CA65_CODE_SEGMENT CODE
+
+;include famistudio engine
+.include "famistudio_ca65.s"
+;include the songtable
+.include "music.s"
+;include the soundeffects
+.include "soundEffect.s"
 
 ;*****************************************************************
 ; Some useful functions
@@ -359,13 +385,18 @@ loop:
 	sta PPU_SCROLL   ; set y offset to 0
 
 	; enable rendering
-	lda #%00011110
+	lda #%00011110 
 	sta PPU_MASK
+
 	; flag PPU update complete
 	ldx #0
 	stx nmi_ready
 
 ppu_update_end:
+
+	; update APU
+	jsr famistudio_update ; needs to be called at regular interval to play song correctly
+
 	; restore registers and return
 	pla
 	tay
@@ -552,6 +583,22 @@ snake_initialisation: ;initializations of the snake variables
 
 	lda #0
 	sta can_spawn_fat ;do not allow a fat piece to spawn right of the bat
+
+	; TODO change the name of the song
+	; prepare BGM for songtable, in this case, defined in music.s
+	lda #0 ; [in] a : Playback platform, zero for PAL, non-zero for NTSC. <- from famistudio documentation
+	ldx #.lobyte(music_data_welcome_to_space) ;loading low bit into x
+	ldy #.hibyte(music_data_welcome_to_space) ;loading high bit into y
+	jsr famistudio_init
+
+	; prepare Sound effect table
+	lda #0 ; [in] a : Playback platform, zero for PAL, non-zero for NTSC. <- from famistudio documentation
+	ldx #.lobyte(sounds) ;loading low bit into x
+	ldy #.hibyte(sounds) ;loading high bit into y
+	jsr famistudio_sfx_init
+
+	; start play bgm song, song will loop
+	jsr start_bgm
 
 	;ready for mainloop
 	jmp main
@@ -849,7 +896,7 @@ check_t_index_right:
 	inc current_tail_index
 	bne end_tail_index_change
 		inc current_tail_index + 1 ; else we also increase high byte
-	:
+	
 	jmp end_tail_index_change
 
 check_t_index_up:
@@ -969,7 +1016,6 @@ end_tail_index_change:
 	pla ; pulling our tile index
 	jsr add_nmi_changed_tiles
 
-	:
 	rts
 .endproc
 
@@ -1204,8 +1250,6 @@ invalid_position:
     rts
 .endproc
 
-
-
 ;*****************************************************************
 ; Handle the direction for each of the controls
 ;*****************************************************************
@@ -1393,7 +1437,6 @@ poll_loop:
 ; ;*****************************************************************
 ; ; movement: it moves the snake according to the "direction" variable.
 ; ;*****************************************************************
-
 .segment "CODE"
 .proc movement
 look_for_direction:
@@ -1954,7 +1997,11 @@ no_overlap:
 		; let head spawn a fat piece
 		lda #1
 		sta can_spawn_fat
-		; 
+
+		; play SFX as we ate the apple
+		lda #0 ; using track 0
+		sta sfx_track
+		jsr play_sfx
 
 		jsr add_score ; picked up an apple -> add to score
 		jsr remove_fruit ; clear the old fruit tile from the grid
@@ -2017,6 +2064,87 @@ dead:
 	sta gamestate
 	rts
 
+.endproc
+
+;*****************************************************************
+; Start playing the BGM
+;*****************************************************************
+.segment "CODE"
+.proc start_bgm
+	; store potential useful x and y into stack, as famistudio will overwrite x and y
+	tya
+	pha
+	txa
+	pha
+
+	lda #2 ; TODO load track nr into a 
+	jsr famistudio_music_play ; jump subroutine to famistudio <- engine we included
+
+	; restoring x and y to the state when they entered this function
+	pla
+	tax
+	pla
+	tay
+
+	rts	
+.endproc
+
+;*****************************************************************
+; Stops playing the BGM
+;*****************************************************************
+.segment "CODE"
+.proc stop_bgm
+    ; store X and Y
+    tya
+    pha
+    txa
+    pha
+
+    jsr famistudio_music_stop
+
+    ; restore X and Y
+    pla
+    tax
+    pla
+    tay
+
+    rts
+.endproc
+
+;*****************************************************************
+; Plays chosen SFX
+; Input:  sfx_track = track number you want to use
+;*****************************************************************
+.proc play_sfx
+	; store potential useful x and y into stack, as famistudio will overwrite x and y
+	tya
+	pha
+	txa
+	pha
+
+	; setting up which channel we will play our SFX in with our own round-robin
+	ldx #FAMISTUDIO_SFX_CH0 ; default loading channel 0
+
+	lda sfx_current_channel ; loading our value of 0 or 1
+	beq :+		
+		ldx #FAMISTUDIO_SFX_CH1 ; if not 0 we play on channel 1
+	:
+	lda sfx_track ; load track nummer into a
+	jsr famistudio_sfx_play ;jump subroutine to famistudio <- engine we included
+
+	; updating channel we play in
+	inc sfx_current_channel ; increasing sfx_channel
+	lda sfx_current_channel
+	and #%00000001 ; and, as we only have channel 0 and 1
+	sta sfx_current_channel
+
+	; restoring x and y to state when they entered this function
+	pla
+	tax
+	pla
+	tay
+
+	rts	
 .endproc
 
 ;*****************************************************************

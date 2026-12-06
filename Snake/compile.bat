@@ -15,4 +15,5 @@ mkdir build
 @echo.
 @echo Build error!
 :endbuild
+@pause
 
