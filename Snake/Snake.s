@@ -2429,6 +2429,16 @@ dead:
 		lda #$45 ; sprite for E
 			sta PPU_VRAM_IO ; draws E
 
+	;TODO fill the entire screen with tiles
+	; Empty attribute table
+	lda #0
+    ldx #64
+    attribute_loop:
+        sta PPU_VRAM_IO
+        dex
+        bne attribute_loop
+	rts
+	
 	rts
 .endproc
 
