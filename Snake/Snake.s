@@ -522,6 +522,7 @@ paletteloop:
 
 	; overwrite nametable TODO needs startscreen instead
 	jsr background_init
+	jsr init_start_screen
 
 	; resetting scroll to make sure we work with no offset
 	lda PPU_STATUS          ; reset the write latch
@@ -624,6 +625,10 @@ snake_initialisation: ;initializations of the snake variables
  	cmp #0
  	bne mainloop
 
+	lda restart_variable
+    cmp #1
+    beq restart
+
 	; read the gamepad
  	jsr gamepad_poll
 
@@ -644,6 +649,11 @@ snake_initialisation: ;initializations of the snake variables
 		jmp end_of_mainloop
 
 playing_state_handler: ; the gamestate of the main gameloop
+	jsr check_screen_input
+
+	; Sets the scroll to the main screen
+	jsr scroll_to_main_namespace
+
 	; Check the control inputs
 	jsr control_check
 	
@@ -672,14 +682,19 @@ playing_state_handler: ; the gamestate of the main gameloop
 	jmp end_of_mainloop
 
 dead_state_handler:
+	;NOT CURRENTLY WORKING -> Bug with the scroll not being drawn properly
+    ;jsr draw_death_screen ;draws the death screen
+    ;jsr scroll_to_secondary_namespace ;scroll to the death screen
+    jsr check_screen_input ;checks for the reset button to be pressed 
 	jmp end_of_mainloop
 
 pause_state_handler:
+	jsr check_screen_input
 	jmp end_of_mainloop
 
 start_state_handler:
-	lda #STATE_PLAYING
-	sta gamestate
+    jsr scroll_to_secondary_namespace ;Scrolls to the starting menu
+    jsr check_screen_input ;checks if the start screen was pressed and changes the gamestate
 	jmp end_of_mainloop
 
 end_of_mainloop:
@@ -688,6 +703,8 @@ end_of_mainloop:
  	sta nmi_ready
 	jmp mainloop
 
+restart:
+	jmp reset
 .endproc
 
 ;*****************************************************************
