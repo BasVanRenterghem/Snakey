@@ -188,6 +188,8 @@ score_units:     			.res 1
 sfx_track:					.res 1 ; temp variable used to set the current sfx nr you wnat to play
 sfx_current_channel:		.res 1 ; current channel for sfx, updates between 0 and 1
 
+
+restart_variable: 			.res 1 ; if set to 1: restart at next main loop cycle.
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -2150,6 +2152,176 @@ dead:
 
 	rts	
 .endproc
+
+;
+; Florian menu
+;
+
+.segment "CODE"
+.proc init_start_screen
+	lda PPU_STATUS ; reset address latch
+  	lda #$28 ; set PPU address to $2800 (top left)
+  	sta PPU_VRAM_ADDRESS
+	
+	lda #13 ;start writting from the 13th column
+	ldy #6 ;start writting from the 6th row
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+	draw_snake_label:
+
+		lda #$53 ; sprite for S
+			sta PPU_VRAM_IO ; draws S
+
+		lda #$4E ; sprite for N
+			sta PPU_VRAM_IO ; draws N
+
+		lda #$41 ; sprite for A
+			sta PPU_VRAM_IO ; draws A
+			
+		lda #$4B ; sprite for K
+			sta PPU_VRAM_IO ; draws K
+
+		lda #$45 ; sprite for E
+			sta PPU_VRAM_IO ; draws E
+
+	rts
+.endproc
+
+.segment "CODE"
+.proc draw_death_screen
+	lda PPU_STATUS ; reset address latch
+  	lda #$28 ; set PPU address to $2800 (top left)
+  	sta PPU_VRAM_ADDRESS
+
+	lda #12 ;start writting from the 12th column
+	ldy #6 ;start writting from the 6th row
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+	draw_death_label:
+
+		lda #$59 ; sprite for Y
+			sta PPU_VRAM_IO ; draws Y
+
+		lda #$4F ; sprite for O
+			sta PPU_VRAM_IO ; draws O
+
+		lda #$55 ; sprite for U
+			sta PPU_VRAM_IO ; draws U
+
+		lda #$00 ; sprite for empty space
+		sta PPU_VRAM_IO ; draws space
+			
+		lda #$44 ; sprite for D
+			sta PPU_VRAM_IO ; draws D
+
+		lda #$49 ; sprite for I
+			sta PPU_VRAM_IO ; draws I
+
+		lda #$45 ; sprite for E
+			sta PPU_VRAM_IO ; draws E
+
+		lda #$44 ; sprite for D
+			sta PPU_VRAM_IO ; draws D
+	rts
+.endproc
+
+.segment "CODE"
+.proc scroll_to_secondary_namespace
+;sets the scroll to the bottom namespace
+scroll:
+	lda #0 ;set x Scroll
+	sta PPU_SCROLL ;store x scroll
+	lda #239 ;set y Scroll
+	sta PPU_SCROLL ;store y scroll
+	rts
+.endproc
+
+.segment "CODE"
+.proc scroll_to_main_namespace
+;sets the scroll to the top namespace
+scroll:
+	lda #0
+	sta PPU_SCROLL
+	lda #0
+	sta PPU_SCROLL
+	rts
+.endproc
+
+.segment "CODE"
+.proc check_screen_input
+	lda gamestate
+	;The player should only be able to change the screen under certain conditions 
+	;e.g. The Start screen can only be switched to if the player dies or if he exits through the pause menu
+
+	cmp #STATE_START ;Checks if the current screen state is the start screen
+	beq handle_start_screen_input ;branches if the current screen is the start screen
+
+	cmp #STATE_PLAYING
+	beq handle_playing_screen_input
+
+	cmp #STATE_PAUSED
+	beq handle_pause_screen_input
+
+	cmp #STATE_DEAD
+	beq handle_dead_screen_input ;branches if the current game state is dead
+
+	rts
+
+handle_start_screen_input:
+	lda gamepad
+	cmp #PAD_START ;checks if the start button is pressed
+	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
+	rts
+
+handle_playing_screen_input:
+	lda gamepad
+	cmp #PAD_SELECT ;checks if the select button is pressed
+	beq switch_to_pause ;branches if the select button is pressed to switch to the pause screen
+	rts
+
+handle_pause_screen_input:
+	lda gamepad
+	cmp #PAD_SELECT ;checks if the select button is pressed
+	beq switch_to_game;branches if the select button is pressed to switch to the game screen
+	cmp #PAD_START ;checks if the start button is pressed
+	beq set_restart ;branches if the start button is pressed to restart the game
+
+handle_dead_screen_input:
+	lda gamepad
+	cmp #PAD_SELECT
+	beq set_restart
+	rts
+
+switch_to_game:
+	lda #STATE_PLAYING
+	sta gamestate ;stores the game screen state into the current screen state variable
+	rts
+
+switch_to_pause:
+	jsr scroll_to_secondary_namespace
+	lda #STATE_PAUSED
+	sta gamestate
+	rts
+
+set_restart:
+	lda #1
+	sta restart_variable
+	rts
+.endproc
+
+
 
 ;*****************************************************************
 ; Our default palette table 16 entries for tiles and 16 entries for sprites
