@@ -169,7 +169,6 @@ INES_SRAM   = 0 ; 1 = battery backed SRAM at $6000-7FFF
 .segment "ZEROPAGE"
 
 temp_variable: 				.res 1 ; General-purpose 8 bits variable
-temp_variable_2: 			.res 1 ;
 temp_pointer: 				.res 2 ; General-purpose 16-bit pointer
 
 nmi_ready:					.res 1 ; set to 1 to push a PPU frame update, 
@@ -183,9 +182,12 @@ gamemode:					.res 1	; enumeration of the gamemodes
 									; 2: teleportation
 									; 3: 2 player
 ; Special gamemode variables
-new_wall_index:				.res 2 ; used for placing new walls
+random_cell_x:				.res 1 ; used in the random cell generation for an x position
+random_cell_y:				.res 1 ; used in the random cell generation for a  y position
+random_cell_index:			.res 2 ; used for holding the random cell index
+random_cell_placement_idx:	.res 1 ; used for holding the cell to place on the grid
 
-
+; snake variables
 tail_direction:				.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
 new_direction: 				.res 1 ; same as direction
@@ -2131,85 +2133,93 @@ no_pickup:
 ;*****************************************************************
 
 ;*****************************************************************
-; code for spawning walls randomly upon eating fruit. Requires gamemode to be 1
-; contains: Kaat's random spawning code + overlap checking code
+; Code for spawning a cell in a random position -> heavily inspired by Kaat's apple spawning
+; requires:
+;	A -> cell to spawn
+; returns:
+;	random_cell_placement_idx	-> the placed cell
+;	random_cell_index			-> position where the cell is placed
+;	random_cell_x 				-> x position of the cell
+;	random_cell_y 				-> y position of the cell
 ;*****************************************************************
 .segment "CODE"
-.proc spawn_wall
+.proc cell_spawn_random_pos
 
-random_wall_column:
+store_variables:
+	sta random_cell_placement_idx
+
+random_cell_column:
 	jsr random
 	and #%00011111 ; 0-31
 	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
-	bcs random_wall_column ; so try again with a new number
+	bcs random_cell_column ; so try again with a new number
 	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
 	asl
 	asl
 	clc
 	adc #SNAKE_GRID_START_X ; skip the left wall
-	sta temp_variable ; set X
+	sta random_cell_x ; set X
 
-random_wall_row:
+random_cell_row:
 	jsr random
 	and #%00011111 ; 0-31
 	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
-	bcs random_wall_row
+	bcs random_cell_row
 	asl ; x8 -> pixel offset of the row
 	asl
 	asl
 	clc
 	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
-	sta temp_variable_2 ; set Y
+	sta random_cell_y ; set Y
 
 	; make sure we didn't spawn on top of the snake head
-	jsr check_wall_overlap
-	bcs random_wall_column ; carry set -> it overlaps, so pick a new location
+	jsr random_cell_overlap_check
+	bcs random_cell_column ; carry set -> it overlaps, so pick a new location
 
-
-	
+place_cell:
 	; calculate the grid index of the apple and remember it
-	ldx temp_variable
-	ldy temp_variable_2
+	ldx random_cell_x
+	ldy random_cell_y
 	jsr calculate_grid_index ; X = index low byte, Y = index high byte
-	stx new_wall_index
-	sty new_wall_index + 1
+	stx random_cell_index
+	sty random_cell_index + 1
 
 	; make sure the cell in snake_grid is empty (no body piece)
 	clc
 	lda #<snake_grid ; temp_pointer = snake_grid + index
-	adc new_wall_index
+	adc random_cell_index
 	sta temp_pointer
 	lda #>snake_grid
-	adc new_wall_index + 1
+	adc random_cell_index + 1
 	sta temp_pointer + 1
 	ldy #0 ; indirect address needs an offset even if 0
 	lda (temp_pointer), y
 	cmp #BACKGROUND_EMPTY_INDEX
-	bne random_wall_column ; cell is taken, pick a new location
+	bne random_cell_column ; cell is taken, pick a new location
 
 	; spawn the fruit into the snake_grid
-	lda #BACKGROUND_WALL_INDEX
+	lda random_cell_placement_idx
 	sta (temp_pointer), y
 
 	; calculating the PPU address setting temp_pointer to fruit_index
-	lda new_wall_index
+	lda random_cell_index
 	sta temp_pointer
-	lda new_wall_index + 1
+	lda random_cell_index + 1
 	sta temp_pointer + 1
 	jsr calculate_grid_ppu_address
 
 	; calling subroutine where our temp_pointer = ppu adress and a = tile index
-	lda #BACKGROUND_WALL_INDEX
+	lda random_cell_placement_idx
 	jsr add_nmi_changed_tiles
 	rts
 
 
 
-check_wall_overlap:
+random_cell_overlap_check:
 	; check the distance on the X axis
 	lda SNAKE_HEAD_SPRITE_X ; oam + 3 ; get head X
 	sec
-	sbc temp_variable ; head X - apple X
+	sbc random_cell_x ; head X - apple X
 	bcs :+ ; carry set means the result is positive
 		; result is negative, so flip it to get the distance (two's complement)
 		eor #$FF ; carry is 0 here, so adc #1 adds exactly 1
@@ -2221,7 +2231,7 @@ check_wall_overlap:
 	; check the distance on the Y axis
 	lda SNAKE_HEAD_SPRITE_Y ; get head Y
 	sec
-	sbc temp_variable_2 ; head Y - apple Y
+	sbc random_cell_y ; head Y - apple Y
 	bcs :+
 		eor #$FF
 		adc #1
@@ -2235,6 +2245,18 @@ check_wall_overlap:
 no_overlap:
 	clc
 	rts
+
+.endproc
+;*****************************************************************
+; code for spawning walls randomly upon eating fruit. Requires gamemode to be 1
+; contains: Kaat's random spawning code + overlap checking code
+;*****************************************************************
+.segment "CODE"
+.proc spawn_wall
+	lda #BACKGROUND_WALL_INDEX
+	jsr cell_spawn_random_pos
+	rts
+
 .endproc
 ;*****************************************************************
 ; code for checking current cell -> By Bas (except for death)
