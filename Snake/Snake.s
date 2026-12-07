@@ -197,6 +197,7 @@ sfx_current_channel:		.res 1 ; current channel for sfx, updates between 0 and 1
 
 
 restart_variable: 			.res 1 ; if set to 1: restart at next main loop cycle.
+scroll_offset_y:			.res 1 ; set the y scroll offset
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -533,8 +534,8 @@ loop:
 	lda PPU_STATUS          ; reset the write latch
 	lda #0                  
 	sta PPU_SCROLL   ; set x offset to 0
-	sta PPU_SCROLL   ; set y offset to 0
-
+	lda scroll_offset_y   ; set y offset
+	sta PPU_SCROLL
 
 	; enable rendering
 	ldx #%00011110
@@ -2325,22 +2326,16 @@ dead:
 .segment "CODE"
 .proc scroll_to_secondary_namespace
 ;sets the scroll to the bottom namespace
-scroll:
-	lda #0 ;set x Scroll
-	sta PPU_SCROLL ;store x scroll
 	lda #239 ;set y Scroll
-	sta PPU_SCROLL ;store y scroll
+	sta scroll_offset_y ;store y scroll
 	rts
 .endproc
 
 .segment "CODE"
 .proc scroll_to_main_namespace
 ;sets the scroll to the top namespace
-scroll:
 	lda #0
-	sta PPU_SCROLL
-	lda #0
-	sta PPU_SCROLL
+	sta scroll_offset_y
 	rts
 .endproc
 
