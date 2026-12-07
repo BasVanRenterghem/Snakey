@@ -121,6 +121,12 @@ APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
 APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
 APPLE_SIZE = 8 ; sprites are 8x8 pixels
 
+;gamemodes
+GAMEMODE_BASE				= 0
+GAMEMODE_WALL				= 1
+; GAMEMODE_TELEPORTATION	= 2
+; GAMEMODE_MULTIPLAYER		= 3
+
 ;*****************************************************************
 ; Define NES cartridge Header
 ;*****************************************************************
@@ -167,6 +173,11 @@ nmi_ready:					.res 1 ; set to 1 to push a PPU frame update,
 
 gamepad:					.res 1 ; stores the current gamepad values
 gamestate:					.res 1 ; stores the current gamestate
+gamemode:					.res 1	; enumeration of the gamemodes
+									; 0: base game
+									; 1: random wall place when eating fruit
+									; 2: teleportation
+									; 3: 2 player
 
 tail_direction:				.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
@@ -197,6 +208,8 @@ sfx_current_channel:		.res 1 ; current channel for sfx, updates between 0 and 1
 
 
 restart_variable: 			.res 1 ; if set to 1: restart at next main loop cycle.
+
+
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -2106,8 +2119,15 @@ no_pickup:
 ; End of Apple by Kaat
 ;*****************************************************************
 
+;*****************************************************************
+; code for spawning walls randomly upon eating fruit. Requires gamemode to be 1
+;*****************************************************************
+.segment "CODE"
+.proc spawn_wall
 
 
+
+.endproc
 ;*****************************************************************
 ; code for checking current cell -> By Bas (except for death)
 ;*****************************************************************
@@ -2147,6 +2167,8 @@ check_cell: ; we then check and see what the current cell is
 	:
 	cmp #BACKGROUND_FRUIT_INDEX ;if not the fruit, or an empty cell, the snake should die.
 	bne dead
+		lda gamemode
+		cmp #
 		rts;
 
 dead:
