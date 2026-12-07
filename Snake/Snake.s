@@ -86,6 +86,13 @@ BACKGROUND_BODY_UP_RIGHT = 9
 
 BACKGROUND_BODY_FAT_FIRST = 10
 
+; Sprite tile indices
+HEAD_SPRITE_VERTICAL	= 1
+HEAD_SPRITE_HORIZONTAL	= 2
+
+TAIL_SPRITE_VERTICAL	= 3
+TAIL_SPRITE_HORIZONTAL	= 4
+
 ; gamestate indices
 STATE_START		= 0
 STATE_PLAYING	= 1
@@ -110,7 +117,7 @@ APPLE_SPRITE_ATTRIBUTE      = oam + 10
 APPLE_SPRITE_X              = oam + 11
 
 ; Apple sprite values
-APPLE_TILE_INDEX = 3 ; which index of sprite we are using for the apple
+APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
 APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
 APPLE_SIZE = 8 ; sprites are 8x8 pixels
 
@@ -320,6 +327,148 @@ wait_vblank2:
 .endproc
 
 ;*****************************************************************
+;Setup application logic section
+;*****************************************************************
+ .segment "CODE"
+ .proc setup
+	; setup, reset jumps here before jumping to mainloop
+	; main application - rendering is currently off
+ 	; initialize palette table
+ 	ldx #0
+	
+paletteloop:
+	lda default_palette, x
+	sta palette, x
+	inx
+	cpx #32
+	bcc paletteloop
+
+	; empty score
+	lda #0
+	sta score_units
+	sta score_tens
+	sta score_hundreds
+
+	; initialise to 0 changed tiles
+	lda #0
+	sta nmi_changed_tiles_offset
+
+	; Initialise snake_grid
+	jsr snake_grid_init
+
+	; overwrite nametable TODO needs startscreen instead
+	jsr background_init
+	jsr init_start_screen
+
+	; resetting scroll to make sure we work with no offset
+	lda PPU_STATUS          ; reset the write latch
+	lda #0                  
+	sta PPU_SCROLL   ; set x offset to 0
+	sta PPU_SCROLL   ; set y offset to 0
+
+ 	; initialise snake head sprite on the screen
+ 	lda #SNAKE_HEAD_START_POS_Y
+ 	sta SNAKE_HEAD_SPRITE_Y ; set Y
+ 	lda #SNAKE_HEAD_START_POS_X
+ 	sta SNAKE_HEAD_SPRITE_X ; set X
+ 	lda #HEAD_SPRITE_VERTICAL
+ 	sta SNAKE_HEAD_SPRITE_TILE ; set which index of sprite we are using
+	;settign any to 1 will do -> 
+	;bit 7: flip vertically
+	;bit 6: flip horizontal
+	;bit 5: behind background
+	;bit 2-4: unused
+	;bit 0+1: which pallete 00,01,10 or 11, 
+ 	lda #%01000000 ; setting all attributes to default
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
+
+	; Calculate initial head grid index
+	ldx SNAKE_HEAD_SPRITE_X
+	ldy SNAKE_HEAD_SPRITE_Y
+	jsr calculate_grid_index
+	stx current_head_index
+	sty current_head_index + 1
+
+ 	; place our tail sprite on the screen
+ 	lda #SNAKE_TAIL_START_POS_Y
+ 	sta SNAKE_TAIL_SPRITE_Y ; set Y
+	lda #SNAKE_TAIL_START_POS_X
+ 	sta SNAKE_TAIL_SPRITE_X ; set X
+ 	lda #TAIL_SPRITE_VERTICAL
+ 	sta SNAKE_TAIL_SPRITE_TILE ; set pattern + (1 * 4)
+ 	lda #%00000000
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set atttibutes
+
+	; Calculate initial tail grid index
+	ldx SNAKE_TAIL_SPRITE_X
+	ldy SNAKE_TAIL_SPRITE_Y
+	jsr calculate_grid_index
+	stx current_tail_index
+	sty current_tail_index + 1
+ 	
+	jsr spawn_apple ;spawn in apple before game starts
+ 	; get the screen to render
+ 	jsr ppu_wait_update
+
+
+snake_initialisation: ;initializations of the snake variables
+ 	lda #PAD_U ;set up as the beginning direction
+ 	sta direction
+	sta tail_direction
+	sta new_direction
+	
+	lda #BACKGROUND_BODY_VERTICAL ; the first body piece moving up
+	sta background_placement_idx
+
+	lda #1 ;allow tail to move from the beginning
+	sta can_tail_move
+
+	lda #STATE_START ; start game of at the playing state
+	sta gamestate
+
+	lda #0
+	sta can_spawn_fat ;do not allow a fat piece to spawn right of the bat
+
+	; TODO change the name of the song
+	; prepare BGM for songtable, in this case, defined in music.s
+	lda #0 ; [in] a : Playback platform, zero for PAL, non-zero for NTSC. <- from famistudio documentation
+	ldx #.lobyte(music_data_welcome_to_space) ;loading low bit into x
+	ldy #.hibyte(music_data_welcome_to_space) ;loading high bit into y
+	jsr famistudio_init
+
+	; prepare Sound effect table
+	lda #0 ; [in] a : Playback platform, zero for PAL, non-zero for NTSC. <- from famistudio documentation
+	ldx #.lobyte(sounds) ;loading low bit into x
+	ldy #.hibyte(sounds) ;loading high bit into y
+	jsr famistudio_sfx_init
+
+	; start play bgm song, song will loop
+	jsr start_bgm
+
+
+	; Fill the 2 pieces beneath the snake head and tail to a vertical body piece
+	lda current_head_index
+    clc
+    adc #SNAKE_GRID_COLUMNS
+    sta current_head_index
+	jsr head_spawn_body_piece
+
+	lda current_head_index
+    clc
+    adc #SNAKE_GRID_COLUMNS
+    sta current_head_index
+	jsr head_spawn_body_piece
+
+	lda current_head_index
+    sec
+    sbc #SNAKE_GRID_COLUMNS
+    sbc #SNAKE_GRID_COLUMNS
+    sta current_head_index
+
+	;ready for mainloop
+	jmp main
+ .endproc
+;*****************************************************************
 ; NMI Routine - called every vBlank
 ;*****************************************************************
 .segment "CODE"
@@ -490,128 +639,6 @@ tiles_done:
 irq:
 	rti
 
-;*****************************************************************
-;Setup application logic section
-;*****************************************************************
- .segment "CODE"
- .proc setup
-	; setup, reset jumps here before jumping to mainloop
-	; main application - rendering is currently off
- 	; initialize palette table
- 	ldx #0
-	
-paletteloop:
-	lda default_palette, x
-	sta palette, x
-	inx
-	cpx #32
-	bcc paletteloop
-
-	; empty score
-	lda #0
-	sta score_units
-	sta score_tens
-	sta score_hundreds
-
-	; initialise to 0 changed tiles
-	lda #0
-	sta nmi_changed_tiles_offset
-
-	; Initialise snake_grid
-	jsr snake_grid_init
-
-	; overwrite nametable TODO needs startscreen instead
-	jsr background_init
-	jsr init_start_screen
-
-	; resetting scroll to make sure we work with no offset
-	lda PPU_STATUS          ; reset the write latch
-	lda #0                  
-	sta PPU_SCROLL   ; set x offset to 0
-	sta PPU_SCROLL   ; set y offset to 0
-
- 	; initialise snake head sprite on the screen
- 	lda #SNAKE_HEAD_START_POS_Y
- 	sta SNAKE_HEAD_SPRITE_Y ; set Y
- 	lda #SNAKE_HEAD_START_POS_X
- 	sta SNAKE_HEAD_SPRITE_X ; set X
- 	lda #1
- 	sta SNAKE_HEAD_SPRITE_TILE ; set which index of sprite we are using
-	;settign any to 1 will do -> 
-	;bit 7: flip vertically
-	;bit 6: flip horizontal
-	;bit 5: behind background
-	;bit 2-4: unused
-	;bit 0+1: which pallete 00,01,10 or 11, 
- 	lda #%01000000 ; setting all attributes to default
- 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
-
-	; Calculate initial head grid index
-	ldx SNAKE_HEAD_SPRITE_X
-	ldy SNAKE_HEAD_SPRITE_Y
-	jsr calculate_grid_index
-	stx current_head_index
-	sty current_head_index + 1
-
- 	; place our tail sprite on the screen
- 	lda #SNAKE_TAIL_START_POS_Y
- 	sta SNAKE_TAIL_SPRITE_Y ; set Y
-	lda #SNAKE_TAIL_START_POS_X
- 	sta SNAKE_TAIL_SPRITE_X ; set X
- 	lda #2
- 	sta SNAKE_TAIL_SPRITE_TILE ; set pattern + (1 * 4)
- 	lda #%00000000
- 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set atttibutes
-
-	; Calculate initial tail grid index
-	ldx SNAKE_TAIL_SPRITE_X
-	ldy SNAKE_TAIL_SPRITE_Y
-	jsr calculate_grid_index
-	stx current_tail_index
-	sty current_tail_index + 1
- 	
-	jsr spawn_apple ;spawn in apple before game starts
- 	; get the screen to render
- 	jsr ppu_wait_update
-
-
-snake_initialisation: ;initializations of the snake variables
- 	lda #PAD_U ;set up as the beginning direction
- 	sta direction
-	sta tail_direction
-	sta new_direction
-	
-	lda #BACKGROUND_BODY_VERTICAL ; the first body piece moving up
-	sta background_placement_idx
-
-	lda #1 ;allow tail to move from the beginning
-	sta can_tail_move
-
-	lda #STATE_START ; start game of at the playing state
-	sta gamestate
-
-	lda #0
-	sta can_spawn_fat ;do not allow a fat piece to spawn right of the bat
-
-	; TODO change the name of the song
-	; prepare BGM for songtable, in this case, defined in music.s
-	lda #0 ; [in] a : Playback platform, zero for PAL, non-zero for NTSC. <- from famistudio documentation
-	ldx #.lobyte(music_data_welcome_to_space) ;loading low bit into x
-	ldy #.hibyte(music_data_welcome_to_space) ;loading high bit into y
-	jsr famistudio_init
-
-	; prepare Sound effect table
-	lda #0 ; [in] a : Playback platform, zero for PAL, non-zero for NTSC. <- from famistudio documentation
-	ldx #.lobyte(sounds) ;loading low bit into x
-	ldy #.hibyte(sounds) ;loading high bit into y
-	jsr famistudio_sfx_init
-
-	; start play bgm song, song will loop
-	jsr start_bgm
-
-	;ready for mainloop
-	jmp main
- .endproc
 
 ;*****************************************************************
 ; Main application logic section includes the game loop
@@ -1475,6 +1502,11 @@ look_for_direction:
 
 
 check_move_left:
+	lda #HEAD_SPRITE_HORIZONTAL
+	sta SNAKE_HEAD_SPRITE_TILE
+	lda #%01000000
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE
+
 	; direction is set to left:
 	lda SNAKE_HEAD_SPRITE_X ; get current X
 	sec ; set carry for a specific substraction ( A - M - inverse C)
@@ -1484,6 +1516,11 @@ check_move_left:
 	jmp return
 
 check_move_right:
+	lda #HEAD_SPRITE_HORIZONTAL
+	sta SNAKE_HEAD_SPRITE_TILE
+	lda #%00000000
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE
+
 	; direction is set to right:
 	lda SNAKE_HEAD_SPRITE_X
 	clc
@@ -1493,6 +1530,11 @@ check_move_right:
 	jmp return
 
 check_move_up:
+	lda #HEAD_SPRITE_VERTICAL
+	sta SNAKE_HEAD_SPRITE_TILE
+	lda #%00000000
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE
+
 	lda SNAKE_HEAD_SPRITE_Y
 	sec
 	sbc #1
@@ -1501,6 +1543,11 @@ check_move_up:
 	jmp return
 
 check_move_down:
+	lda #HEAD_SPRITE_VERTICAL
+	sta SNAKE_HEAD_SPRITE_TILE
+	lda #%10000000
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE
+
 	lda SNAKE_HEAD_SPRITE_Y
 	clc
 	adc #1
@@ -1810,6 +1857,12 @@ beq move_tail_down
 rts ; no direction found
 
 move_tail_left: ; if going left
+	;first handle the sprite direction
+	lda #TAIL_SPRITE_HORIZONTAL
+	sta SNAKE_TAIL_SPRITE_TILE
+	lda #%01000000
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE
+
 	lda SNAKE_TAIL_SPRITE_X ;we load our current tail x position into a
 	sec ; we set our carry for exact substraction
 	sbc #1 ; we substract 1 from the x position -> going left
@@ -1818,6 +1871,11 @@ move_tail_left: ; if going left
 
 
 move_tail_right:
+	lda #TAIL_SPRITE_HORIZONTAL
+	sta SNAKE_TAIL_SPRITE_TILE
+	lda #%00000000
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE
+
 	lda SNAKE_TAIL_SPRITE_X
 	clc
 	adc #1
@@ -1826,6 +1884,11 @@ move_tail_right:
 
 
 move_tail_up:
+	lda #TAIL_SPRITE_VERTICAL
+	sta SNAKE_TAIL_SPRITE_TILE
+	lda #%00000000
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE
+
 	lda SNAKE_TAIL_SPRITE_Y
 	sec
 	sbc #1
@@ -1834,6 +1897,11 @@ move_tail_up:
 
 
 move_tail_down:
+	lda #TAIL_SPRITE_VERTICAL
+	sta SNAKE_TAIL_SPRITE_TILE
+	lda #%10000000
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE
+
 	lda SNAKE_TAIL_SPRITE_Y
 	clc
 	adc #1
