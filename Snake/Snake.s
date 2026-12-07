@@ -86,6 +86,9 @@ BACKGROUND_BODY_UP_RIGHT = 9
 
 BACKGROUND_BODY_FAT_FIRST = 10
 
+BACKGROUND_HEAD_TILE	= 16
+BACKGROUND_TAIL_TILE	= 17
+
 ; Sprite tile indices
 HEAD_SPRITE_VERTICAL	= 1
 HEAD_SPRITE_HORIZONTAL	= 2
@@ -166,6 +169,7 @@ INES_SRAM   = 0 ; 1 = battery backed SRAM at $6000-7FFF
 .segment "ZEROPAGE"
 
 temp_variable: 				.res 1 ; General-purpose 8 bits variable
+temp_variable_2: 			.res 1 ;
 temp_pointer: 				.res 2 ; General-purpose 16-bit pointer
 
 nmi_ready:					.res 1 ; set to 1 to push a PPU frame update, 
@@ -178,6 +182,9 @@ gamemode:					.res 1	; enumeration of the gamemodes
 									; 1: random wall place when eating fruit
 									; 2: teleportation
 									; 3: 2 player
+; Special gamemode variables
+new_wall_index:				.res 2 ; used for placing new walls
+
 
 tail_direction:				.res 1 ;
 direction:					.res 1 ; indicator of direction -> NNNN Up down left right
@@ -191,6 +198,7 @@ can_spawn_fat:				.res 1 ; if enabled, this will spawn a fat piece instead of a 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
 current_fruit_index: 		.res 2 ; the index the fruit is currently on, easy to compare to the head's index to check if we hit
+
 
 rng_seed:					.res 2 ;  Reserve 2 bytes (16 bit), used for apple spawning randomness
 
@@ -477,6 +485,9 @@ snake_initialisation: ;initializations of the snake variables
     sbc #SNAKE_GRID_COLUMNS
     sbc #SNAKE_GRID_COLUMNS
     sta current_head_index
+
+	lda #GAMEMODE_WALL
+	sta gamemode
 
 	;ready for mainloop
 	jmp main
@@ -2121,12 +2132,109 @@ no_pickup:
 
 ;*****************************************************************
 ; code for spawning walls randomly upon eating fruit. Requires gamemode to be 1
+; contains: Kaat's random spawning code + overlap checking code
 ;*****************************************************************
 .segment "CODE"
 .proc spawn_wall
 
+random_wall_column:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+	bcs random_wall_column ; so try again with a new number
+	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_X ; skip the left wall
+	sta temp_variable ; set X
+
+random_wall_row:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+	bcs random_wall_row
+	asl ; x8 -> pixel offset of the row
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	sta temp_variable_2 ; set Y
+
+	; make sure we didn't spawn on top of the snake head
+	jsr check_wall_overlap
+	bcs random_wall_column ; carry set -> it overlaps, so pick a new location
 
 
+	
+	; calculate the grid index of the apple and remember it
+	ldx temp_variable
+	ldy temp_variable_2
+	jsr calculate_grid_index ; X = index low byte, Y = index high byte
+	stx new_wall_index
+	sty new_wall_index + 1
+
+	; make sure the cell in snake_grid is empty (no body piece)
+	clc
+	lda #<snake_grid ; temp_pointer = snake_grid + index
+	adc new_wall_index
+	sta temp_pointer
+	lda #>snake_grid
+	adc new_wall_index + 1
+	sta temp_pointer + 1
+	ldy #0 ; indirect address needs an offset even if 0
+	lda (temp_pointer), y
+	cmp #BACKGROUND_EMPTY_INDEX
+	bne random_wall_column ; cell is taken, pick a new location
+
+	; spawn the fruit into the snake_grid
+	lda #BACKGROUND_WALL_INDEX
+	sta (temp_pointer), y
+
+	; calculating the PPU address setting temp_pointer to fruit_index
+	lda new_wall_index
+	sta temp_pointer
+	lda new_wall_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where our temp_pointer = ppu adress and a = tile index
+	lda #BACKGROUND_WALL_INDEX
+	jsr add_nmi_changed_tiles
+	rts
+
+
+
+check_wall_overlap:
+	; check the distance on the X axis
+	lda SNAKE_HEAD_SPRITE_X ; oam + 3 ; get head X
+	sec
+	sbc temp_variable ; head X - apple X
+	bcs :+ ; carry set means the result is positive
+		; result is negative, so flip it to get the distance (two's complement)
+		eor #$FF ; carry is 0 here, so adc #1 adds exactly 1
+		adc #1
+	:
+	cmp #APPLE_SIZE ; carry = 1 if distance >= 8 -> not touching
+	bcs no_overlap
+
+	; check the distance on the Y axis
+	lda SNAKE_HEAD_SPRITE_Y ; get head Y
+	sec
+	sbc temp_variable_2 ; head Y - apple Y
+	bcs :+
+		eor #$FF
+		adc #1
+	:
+	cmp #APPLE_SIZE
+	bcs no_overlap
+
+	; both distances are smaller than 8, so the sprites overlap
+	sec
+	rts
+no_overlap:
+	clc
+	rts
 .endproc
 ;*****************************************************************
 ; code for checking current cell -> By Bas (except for death)
@@ -2168,7 +2276,10 @@ check_cell: ; we then check and see what the current cell is
 	cmp #BACKGROUND_FRUIT_INDEX ;if not the fruit, or an empty cell, the snake should die.
 	bne dead
 		lda gamemode
-		cmp #
+		cmp #GAMEMODE_WALL
+		bne :+
+			jsr spawn_wall
+		:
 		rts;
 
 dead:
