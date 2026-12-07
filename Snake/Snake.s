@@ -24,20 +24,22 @@ JOYPAD1 = $4016 ; Joypad 1 (Read/Write)
 JOYPAD2 = $4017 ; Joypad 2 (Read/Write)
 
 ; Gamepad bit values
+; ABSS UDLR
 PAD_A      = $80
 PAD_B      = $40
 PAD_SELECT = $20
 PAD_START  = $10
+
 PAD_U      = $08
 PAD_D      = $04
 PAD_L      = $02
-PAD_R      = $01
+PAD_R      = $01 
 
 ; snake starting pos
 SNAKE_HEAD_START_POS_Y = 111
 SNAKE_HEAD_START_POS_X = 112
-SNAKE_TAIL_START_POS_Y = 111
-SNAKE_TAIL_START_POS_X = 136
+SNAKE_TAIL_START_POS_Y = 135
+SNAKE_TAIL_START_POS_X = 112
 
 ; snake_field grid size
 SNAKE_GRID_ROWS = 26
@@ -65,12 +67,31 @@ SNAKE_GRID_PPU_START = $2000 + (SNAKE_GRID_WALL_TOP * 32) + SNAKE_GRID_WALL_LEFT
 SCORE_TEXT_PPU_START = $2000 + (SNAKE_GRID_ROWS + SNAKE_GRID_WALL_TOP + SNAKE_GRID_WALL_DOWN) * 32
 SCORE_NUMBERS_PPU_START = SCORE_TEXT_PPU_START + 7
 
+; nametable address of the score digits: the row under the bottom wall, right after "SCORE: " (7 characters)
+SCORE_DIGITS_ADDRESS = $2000 + (SNAKE_GRID_ROWS + 2) * 32 + 7
+
 ; Background tile indices
 BACKGROUND_TRANSPARANT_INDEX = 0
 BACKGROUND_EMPTY_INDEX = 1
-BACKGROUND_FRUIT_INDEX = 2
+BACKGROUND_FRUIT_INDEX = 2 ; not used for rendering, only head check
 BACKGROUND_WALL_INDEX = 3
-BACKGROUND_BODY_HORIZONTAL_LR_INDEX = 4
+
+BACKGROUND_BODY_HORIZONTAL = 4
+BACKGROUND_BODY_VERTICAL = 5
+
+BACKGROUND_BODY_DOWN_LEFT = 6
+BACKGROUND_BODY_DOWN_RIGHT = 7
+BACKGROUND_BODY_UP_LEFT = 8
+BACKGROUND_BODY_UP_RIGHT = 9
+
+BACKGROUND_BODY_FAT_FIRST = 10
+
+
+; gamestate indices
+STATE_START		= 0
+STATE_PLAYING	= 1
+STATE_PAUSED	= 2
+STATE_DEAD		= 3
 
 ; Snake sprite RAM adresses (Head + Tail) oam offsets
 SNAKE_HEAD_SPRITE_Y         = oam
@@ -82,6 +103,17 @@ SNAKE_TAIL_SPRITE_Y         = oam + 4
 SNAKE_TAIL_SPRITE_TILE      = oam + 5
 SNAKE_TAIL_SPRITE_ATTRIBUTE = oam + 6
 SNAKE_TAIL_SPRITE_X         = oam + 7
+
+; Apple sprite RAM adresses oam offsets, sprite slot 2 (0 = head, 1 = tail)
+APPLE_SPRITE_Y              = oam + 8
+APPLE_SPRITE_TILE           = oam + 9
+APPLE_SPRITE_ATTRIBUTE      = oam + 10
+APPLE_SPRITE_X              = oam + 11
+
+; Apple sprite values
+APPLE_TILE_INDEX = 3 ; which index of sprite we are using for the apple
+APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
+APPLE_SIZE = 8 ; sprites are 8x8 pixels
 
 ;*****************************************************************
 ; Define NES cartridge Header
@@ -128,13 +160,22 @@ nmi_ready:					.res 1 ; set to 1 to push a PPU frame update,
 					   		       ; 2 to turn rendering off next NMI
 
 gamepad:					.res 1 ; stores the current gamepad values
+gamestate:					.res 1 ; stores the current gamestate
 
-direction:					.res 1 ; indicator of direction
-has_head_moved: 			.res 1 ; indicates if we moved this frame
+tail_direction:				.res 1 ;
+direction:					.res 1 ; indicator of direction -> NNNN Up down left right
+new_direction: 				.res 1 ; same as direction
+
+can_tail_move: 				.res 1 ; indicates if the tail can move, used during fruit consumption
+
+background_placement_idx:	.res 1 ; save the sprite that the head will place.
+can_spawn_fat:				.res 1 ; if enabled, this will spawn a fat piece instead of a normal body piece
 
 current_head_index: 		.res 2 ; the index the head is currently on
 current_tail_index: 		.res 2 ; the index the tail is currently on 
 current_fruit_index: 		.res 2 ; the index the fruit is currently on, easy to compare to the head's index to check if we hit
+
+rng_seed:					.res 2 ;  Reserve 2 bytes (16 bit), used for apple spawning randomness
 
 grid_row: 					.res 1 ; temporary grid row used by calculate_grid_ppu_address
 grid_column: 				.res 1 ; temporary grid column used by calculate_grid_ppu_address
@@ -144,10 +185,7 @@ nmi_changed_tiles_offset: 	.res 1 ; number of bytes currently used in the queue 
 score_hundreds:				.res 1 ; holds score in hundreds, tens and units seperate, easier for writing, no need for thousands as capped to grid
 score_tens: 				.res 1  
 score_units:     			.res 1
-
-current_screen_state: .res 1 ; Current Screen value. 0 => Start Screen, 1 => Game Screen, 2 => Pause Screen, 3 => Game Over Screen, 4 => transition
-skip_mainloop: .res 1 ;If set to one, ends the mainloop early (after checking for inputs to change the screen)
-
+restart_variable: 			.res 1 ; if set to 1 the game will restart at the next mainloop cycle
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -173,7 +211,7 @@ snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls)
 .segment "CODE"
 ; ppu_wait_update: waits until next NMI, turns rendering on (if not already), uploads OAM, palette, and nametable update to PPU
 .proc ppu_wait_update
-	lda #1 ;setting to 1 as that means I want an update
+	lda #1 ;settign to 1 as that means I want an update
 	sta nmi_ready
 	loop:
 		lda nmi_ready ;nmi will get called and return 0 if it happened
@@ -192,10 +230,8 @@ snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls)
 .endproc
 
 ;*****************************************************************
-; Main application entry point for starup/reset
+; Main application entry point for startup/reset
 ;*****************************************************************
-
-; the reset
 .segment "CODE"
 .proc reset
 	sei			; mask interrupts
@@ -258,9 +294,8 @@ wait_vblank2:
 ;*****************************************************************
 ; NMI Routine - called every vBlank
 ;*****************************************************************
-
 .segment "CODE"
-;if nmi_ready == 0 -> skip, nmi_ready == 1 -> do update, nmi_ready == 2 -> 
+; if nmi_ready == 0 -> skip, nmi_ready == 1 -> do update, nmi_ready == 2 -> 
 .proc nmi
 	; save registers
 	pha
@@ -345,7 +380,6 @@ ppu_update_end:
 ;*****************************************************************
 .segment "CODE"
 .proc nmi_update_grid
-	
 tiles_loop:
 	ldx nmi_changed_tiles_offset
     cpx #0
@@ -497,11 +531,28 @@ paletteloop:
 	stx current_tail_index
 	sty current_tail_index + 1
  	
-	lda #0
-	sta current_screen_state ; screen is set to start screen
-
- 	; get the screen to render first
+	jsr spawn_apple ;spawn in apple before game starts
+ 	; get the screen to render
  	jsr ppu_wait_update
+
+
+snake_initialisation: ;initializations of the snake variables
+ 	lda #PAD_U ;set up as the beginning direction
+ 	sta direction
+	sta tail_direction
+	sta new_direction
+	
+	lda #BACKGROUND_BODY_VERTICAL ; the first body piece moving up
+	sta background_placement_idx
+
+	lda #1 ;allow tail to move from the beginning
+	sta can_tail_move
+
+	lda #STATE_START ; start game of at the playing state
+	sta gamestate
+
+	lda #0
+	sta can_spawn_fat ;do not allow a fat piece to spawn right of the bat
 
 	;ready for mainloop
 	jmp main
@@ -519,46 +570,90 @@ paletteloop:
  	cmp #0
  	bne mainloop
 
+	lda restart_variable
+	cmp #1
+	beq restart
 
- 	; read the gamepad
+	; read the gamepad
  	jsr gamepad_poll
 
-	jsr check_screen_input ; checks the input for changing the screen
-
-	jsr set_scroll_to_start
-	jsr set_scroll_to_game
-
-	lda skip_mainloop ;check to see if the mainloop should be skipped => skips if variable is not 0
-	eor #0
-	bne skip_update ;skips the mainloop
 	
-	; reset has_head_moved
-	lda #0
-    sta has_head_moved
+	lda gamestate ; check the gamestate and branch accordingly
+		cmp #STATE_START
+		beq start_state_handler
+
+		cmp #STATE_PLAYING
+		beq playing_state_handler
+
+		cmp #STATE_PAUSED
+		beq pause_state_handler
+
+		cmp #STATE_DEAD
+		beq dead_state_handler
+
+		jmp end_of_mainloop
+
+playing_state_handler: ; the gamestate of the main gameloop
+	jsr check_screen_input
+
+	; Sets the scroll to the main Screen
+	jsr scroll_to_main_namespace
 
 	; Check the control inputs
 	jsr control_check
+	
+	; update apple
+	jsr update_apple 
 
 	; Handle the snake movement
 	jsr movement
 
-
-	; Handle the head position on the grid
-
-	lda has_head_moved
-	beq :+
-	jsr head_check_grid_position
+	
+	;if the tail can move, we allow movement. 
+	lda can_tail_move
+	cmp #1
+	bne :+
+		jsr tail_movement
 	:
 
- 	; ensure our changes are rendered
+	; Handle the head position on the grid
+	jsr head_check_grid_position
+	
+	; after a single pixel movement, we will check if we have died or not
+	jsr check_death
+
+	; check if the head has entered a cell completely
+	jsr cell_entered
+	jmp end_of_mainloop
+
+dead_state_handler:
+	;NOT CURRENTLY WORKING -> Bug with the scroll not being drawn properly
+	;jsr draw_death_screen ;draws the death screen
+	;jsr scroll_to_secondary_namespace ;scroll to the death screen
+	jsr check_screen_input ;checks for the reset button to be pressed
+	lda #%00011111
+    sta PPU_MASK
+	jmp end_of_mainloop
+
+pause_state_handler:
+	jsr check_screen_input
+	jmp end_of_mainloop
+
+start_state_handler:
+	jsr scroll_to_secondary_namespace ;Scrolls to the starting menu
+	jsr check_screen_input ;checks if the start screen was pressed and changes the gamestate
+	jmp end_of_mainloop
+
+end_of_mainloop:
+	; ensure our changes are rendered
  	lda #1
  	sta nmi_ready
 	jmp mainloop
 
-skip_update:
-	jmp mainloop
-.endproc
+restart:
+	jmp reset
 
+.endproc
 
 ;*****************************************************************
 ; Score adder
@@ -611,11 +706,8 @@ done:
 ;*****************************************************************
 ; head movement grid position checker
 ;*****************************************************************
-
 .segment "CODE"
 .proc head_check_grid_position
-	
-
     ; Save registers
     pha
     txa
@@ -668,6 +760,8 @@ check_right:
     jmp restore_registers
 
 add_index_up:
+	;change the tail index
+	jsr tail_index_change
     ; spawn body piece on previous cell
     jsr head_spawn_body_piece
 
@@ -683,6 +777,8 @@ add_index_up:
     jmp restore_registers
 
 add_index_down:
+	jsr tail_index_change
+
     jsr head_spawn_body_piece
 
     ; current_head_index += 30
@@ -697,6 +793,7 @@ add_index_down:
     jmp restore_registers
 
 add_index_left:
+	jsr tail_index_change
     jsr head_spawn_body_piece
 
     ; current_head_index -= 1
@@ -709,6 +806,7 @@ add_index_left:
 	jmp restore_registers
 
 add_index_right:
+	jsr tail_index_change
     jsr head_spawn_body_piece
 
     ; current_head_index += 1
@@ -724,6 +822,117 @@ restore_registers:
     tax
     pla
 	rts;
+.endproc
+
+;*****************************************************************
+; Tail should change index based on its direction
+; This code is heavily based off of sacha's head index change with some minor tweaks:
+; a big comparison in the beginning for the direction and a check if it is 
+; allowed to move
+;*****************************************************************
+.segment "CODE"
+.proc tail_index_change
+
+; check if the tail is allowed to move
+lda can_tail_move
+cmp #1
+beq :+
+	jmp end_tail_index_change
+:
+
+;check the tail direction and jump accordingly
+lda tail_direction
+cmp #PAD_L
+beq check_t_index_left
+cmp #PAD_R
+beq check_t_index_right
+cmp #PAD_U
+beq check_t_index_up
+cmp #PAD_D
+beq check_t_index_down
+
+
+jmp end_tail_index_change
+
+
+check_t_index_left:
+	lda current_tail_index
+	bne :+ ;if zero flag is 0, branch out
+		dec current_tail_index + 1	; else decrease +1 adress also
+	:
+	dec current_tail_index
+	jmp end_tail_index_change
+
+check_t_index_right:
+	inc current_tail_index
+	bne end_tail_index_change
+		inc current_tail_index + 1 ; else we also increase high byte
+	:
+	jmp end_tail_index_change
+
+check_t_index_up:
+	lda current_tail_index
+	sec
+	sbc #SNAKE_GRID_COLUMNS
+	sta current_tail_index
+	lda current_tail_index + 1
+	sbc #0	; if we had less than 30 in low byte -> carry was set to 0 -> substracting WITH 0 as carry -> substracts high byte with 1
+	sta current_tail_index + 1
+	jmp end_tail_index_change
+
+check_t_index_down:
+	lda current_tail_index
+	clc
+	adc #SNAKE_GRID_COLUMNS
+	sta current_tail_index
+	lda current_tail_index + 1
+	adc #0 ; if we added more than 256 to low byte -> overflow and carry is set -> add WITH 1 as carry -> adds 1 to high byte
+	sta current_tail_index + 1
+	jmp end_tail_index_change
+
+end_tail_index_change:
+	rts
+.endproc
+
+;*****************************************************************
+; Body Piece Removal by Tail
+; the exact code for placing a body piece on the head by Sacha, except it guarantees an empty
+; piece placement.
+; Uses : temp_variable, temp_pointer
+;*****************************************************************
+.segment "CODE"
+.proc tail_remove_body_piece
+	; gets called by head_check_grid_position if the head is in a new grid index automatically
+
+    ; Calculate address of current_head_index in snake_grid by adding it together.
+    clc
+    lda #<snake_grid
+    adc current_tail_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_tail_index + 1
+    sta temp_pointer + 1
+
+	; store an empty cell piece
+    lda #BACKGROUND_EMPTY_INDEX
+
+	; spawn it into the snake_grid
+	ldy #0	;indirect address needs an offset even if 0
+    sta (temp_pointer), y
+
+	pha ; preserving our tile index in stack
+	; calculating the PPU address setting temp_pointer to head_index
+	lda current_tail_index
+	sta temp_pointer
+	lda current_tail_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where out temp_pointer = ppu adress and a = tile index
+	pla ; pulling our tile index
+	jsr add_nmi_changed_tiles
+
+	rts
 .endproc
 
 ;*****************************************************************
@@ -743,9 +952,24 @@ restore_registers:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-	; TODO logic here for spawning CORRECT body piece, currently spawning horizontal body piece place-holder
-	; store in a so it can be pushed to stack after putting it in grid
-    lda #BACKGROUND_BODY_HORIZONTAL_LR_INDEX
+	; store our next body piece into X
+	ldx background_placement_idx
+
+	lda can_spawn_fat ; we check the bool if we ate a fruit ( spawn a fat piece )
+	cmp #0 ; if it is 0, we skip this
+	beq :+
+		ldy #6 ;we load 6 into our Y register
+		sty can_spawn_fat
+	:
+	clc ; clear the carry
+	txa ; we load our new piece from x into a
+	adc can_spawn_fat 	; we add our can_spawn_fat to our A -> if fat piece wasnt created
+						; it will add a 0, else it will add a 6 (and jump over all the normal
+						; pieces to the fat piece with the same directions)
+						; this requires the fat piece to be ordered the same way
+						; in the sprite sheet as the normal body pieces.
+	ldy #0 
+	sty can_spawn_fat ;we then reset our fat piece back to 0
 
 	; spawn it into the snake_grid
 	ldy #0	;indirect address needs an offset even if 0
@@ -763,6 +987,7 @@ restore_registers:
 	pla ; pulling our tile index
 	jsr add_nmi_changed_tiles
 
+	:
 	rts
 .endproc
 
@@ -986,7 +1211,7 @@ init_row:
     adc #0					; if overflowed -> carry flag is 1 ->  addition with extra +1
     sta temp_pointer + 1
 
-    ; Return 16-bit index
+    ; return 16-bit index
     ldx temp_pointer		; low byte in x
     ldy temp_pointer + 1	; high byte in y
     rts
@@ -997,69 +1222,65 @@ invalid_position:
     rts
 .endproc
 
-;*****************************************************************
-; Background initialisation
-;*****************************************************************
 
 
 ;*****************************************************************
 ; Handle the direction for each of the controls
 ;*****************************************************************
-
 .segment "CODE"
 .proc control_check
-
-CONTROL_CHECK_LEFT:
-	lda direction
-	and #PAD_R
-	bne CONTROL_CHECK_RIGHT
+; Originally designed by Sacha
+control_check_left:
+	lda direction ; load direction into A
+	and #PAD_R ; compare with the right side
+	; if it is going right, we cannot handle the left function, snake can not backtrack.
+	bne control_check_right
 	 	lda gamepad
-	 	and #PAD_L
-	 	beq CONTROL_CHECK_RIGHT
-			lda #PAD_L;
-			sta direction;
+	 	and #PAD_L ; check if the button press was the left button
+	 	beq control_check_right
+			lda #PAD_L; we store our left button into new_direction
+			sta new_direction;
 
-CONTROL_CHECK_RIGHT:
+control_check_right:
 	lda direction
 	and #PAD_L
-	bne CONTROL_CHECK_UP
+	bne control_check_up
  		lda gamepad
  		and #PAD_R
- 		beq CONTROL_CHECK_UP
+ 		beq control_check_up
 			lda #PAD_R;
-			sta direction;
+			sta new_direction;
 
-CONTROL_CHECK_UP:
+control_check_up:
 	lda direction
 	and #PAD_D
-	bne CONTROL_CHECK_DOWN
+	bne control_check_down
  		lda gamepad
  		and #PAD_U
- 		beq CONTROL_CHECK_DOWN
+ 		beq control_check_down
 			lda #PAD_U;
-			sta direction;
+			sta new_direction;
 
-CONTROL_CHECK_DOWN:
+control_check_down:
 	lda direction
 	and #PAD_U
-	bne END_CONTROL_CHECK
+	bne end_control_check
  		lda gamepad
  		and #PAD_D
- 		beq END_CONTROL_CHECK
+ 		beq end_control_check
 			lda #PAD_D;
-			sta direction;
+			sta new_direction;
 
 
-END_CONTROL_CHECK:
+end_control_check:
  	rts
 .endproc
 
-
-
-
+;*****************************************************************
+; Background initialisation
+;*****************************************************************
 .segment "CODE"
 .proc background_init
-
  	lda PPU_STATUS ; reset address latch
   	lda #$20 ; set PPU address to $2000 (top left)
   	sta PPU_VRAM_ADDRESS
@@ -1166,7 +1387,6 @@ END_CONTROL_CHECK:
 ; This only reads the first gamepad, and also if DPCM samples are played they can
 ; conflict with gamepad reading, which may give incorrect results.
 ;*****************************************************************
-
 .segment "CODE"
 .proc gamepad_poll
 	;strobe and set a gamepad so it can stop after 8
@@ -1194,102 +1414,626 @@ poll_loop:
 
 .segment "CODE"
 .proc movement
-
-CHECK_MOVE_LEFT:
-  lda direction
- 	and #PAD_L
- 	beq CHECK_MOVE_RIGHT
- 		; direction is set to left:
- 		lda oam + 3 ; get current X
- 		cmp #0
- 		beq RETURN
- 		sec
- 		sbc #1
- 		sta oam + 3 ; change X to the left
-
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
-
-		jmp RETURN
-
-CHECK_MOVE_RIGHT:
- 	lda direction
- 	and #PAD_R
- 	beq CHECK_MOVE_UP
- 		; direction is set to right:
- 		lda oam + 3 ; get current X
- 		cmp #248
- 		beq RETURN
- 		clc
- 		adc #1
- 		sta oam + 3 ; change X to the left
-		
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
-
-		jmp RETURN
-
-CHECK_MOVE_UP:
- ;code added to allow up and down movement
+look_for_direction:
 	lda direction
-	and #PAD_U
-	beq CHECK_MOVE_DOWN
-		; direction is set to up:
-		lda oam ; get current Y
-		cmp #0
-		beq RETURN
-		sec
-		sbc #1
-		sta oam
+	cmp #PAD_L
+	beq check_move_left
+	cmp #PAD_R
+	beq check_move_right
+	cmp #PAD_U
+	beq check_move_up
+	cmp #PAD_D
+	beq check_move_down
 
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
 
-		jmp RETURN
+check_move_left:
+	; direction is set to left:
+	lda SNAKE_HEAD_SPRITE_X ; get current X
+	sec ; set carry for a specific substraction ( A - M - inverse C)
+	sbc #1 ; move the x pos 1 to the left
+	sta SNAKE_HEAD_SPRITE_X ; store it into the head X
 
-CHECK_MOVE_DOWN:
-	lda direction
-	and #PAD_D
-	beq RETURN
-		; direction is set to down:
-		lda oam
-		cmp #231 ; sprite is 8bits, but y+1 so 231 +1 + 8 = 240
-		beq RETURN
-		clc
-		adc #1
-		sta oam
+	jmp return
 
-		lda #1
-		sta has_head_moved ;indicate head has moved this frame
+check_move_right:
+	; direction is set to right:
+	lda SNAKE_HEAD_SPRITE_X
+	clc
+	adc #1
+	sta SNAKE_HEAD_SPRITE_X
 
-		jmp RETURN
+	jmp return
 
-RETURN:	
+check_move_up:
+	lda SNAKE_HEAD_SPRITE_Y
+	sec
+	sbc #1
+	sta SNAKE_HEAD_SPRITE_Y
+
+	jmp return
+
+check_move_down:
+	lda SNAKE_HEAD_SPRITE_Y
+	clc
+	adc #1
+	sta SNAKE_HEAD_SPRITE_Y
+
+	jmp return
+
+return:
  	rts
 .endproc
 
+;*****************************************************************
+; The check used if the head fully entered a cell.
+; if it has: this will let the tail read a new piece, let the head place a piece,
+; redecide if the tail can move until next cell enter check and let the tail 
+; remove the piece it has read.
+;*****************************************************************
 
 .segment "CODE"
-.proc check_screen_input
-	lda current_screen_state
-	;The player should only be able to change the screen under certain conditions 
-	;e.g. The Start screen can only be switched to if the player dies or if he exits through the pause menu
+.proc cell_entered
 
-	cmp #0 ;Checks if the current screen state is the start screen
-	beq handle_start_screen_input ;branches if the current screen is the start screen
+check_head_cell_enter:
+	;Check if y pos is completely in cell
+	lda SNAKE_HEAD_SPRITE_Y
+	and #%00000111
+	cmp #7
+	bne return_cell_enter_check
 
+	;Check if x pos is completely in cell
+	lda SNAKE_HEAD_SPRITE_X
+	and #%00000111
+	cmp #0
+	bne return_cell_enter_check
+
+
+	jsr prepare_body_piece
+
+	lda can_tail_move ;check if we can move the tail
+	cmp #1
+	beq :+
+		lda #1; if not, we allow the tail to move next cell enter
+		sta can_tail_move
+		rts
+	:
+	jsr tail_read_body
+	jsr tail_remove_body_piece
+	
+
+return_cell_enter_check:
+	rts
+.endproc
+
+;*****************************************************************
+; the code for placing a body piece
+;*****************************************************************
+.segment "CODE"
+.proc prepare_body_piece
+	lda new_direction
+	cmp direction
+	beq flatten_body_piece ; if the new and old direction are the same, we place a fat piece
+
+
+	;store the new_direction into direction
+	jsr corner_piece_placement ; we look for a corner piece and save it in A
+	jmp add_general_piece
+
+flatten_body_piece:
+	lda #PAD_D ; first we check for both the up and down direction
+	clc
+	adc #PAD_U
+	and direction ; if its neither up or down, we store a horizontal piece in A
+	beq :+
+		lda #BACKGROUND_BODY_VERTICAL ; else A gets a vertical piece
+		jmp add_general_piece
+	:
+	lda #BACKGROUND_BODY_HORIZONTAL
+	jmp add_general_piece
+
+add_general_piece: ; REQUIRES A BODY PIECE STORED IN A -> general code used for placing the piece
+	sta background_placement_idx ; whatever piece is in A, save it to this label
+	lda new_direction ; save the new direction, and write it to the current direction
+	sta direction
+	rts
+.endproc
+
+;*****************************************************************
+; We place the corner piece depending on both the snake's direction and the new direction
+; this fills A up with a body piece. 
+;*****************************************************************
+.segment "CODE"
+.proc corner_piece_placement
+
+check_for_angle: ;we first check our past direction and branch accordingly
+	lda direction
+	cmp #PAD_U
+	beq check_last_up
+	cmp #PAD_D
+	beq check_last_down
+	cmp #PAD_L
+	beq check_last_left
+	cmp #PAD_R
+	beq check_last_right
+	jmp check_last_failed
+
+
+check_last_up:
+	;check conditions for last direction being up
+	lda new_direction ; load direction
+	cmp #PAD_L ; check if it is going left
+	beq :+ ; if it is not going left, check the right side instead
+	lda #BACKGROUND_BODY_DOWN_RIGHT ; save the DOWN-RIGHT body shape
+	jmp return_corner_check ; Add the piece
+	
+	:
+	cmp #PAD_R ; check this time with the right side 
+	beq check_last_failed ; if not going right, note it as a failed body piece and place a wall
+	lda #BACKGROUND_BODY_DOWN_LEFT ; save the DOWN-LEFT piece in a
+	jmp return_corner_check ; add the piece
+
+
+check_last_down:
+	lda new_direction
+	cmp #PAD_R
+	beq :+ 
+	lda #BACKGROUND_BODY_UP_LEFT
+	jmp return_corner_check
+	
+	:
+	cmp #PAD_L 
+	beq check_last_failed 
+	lda #BACKGROUND_BODY_UP_RIGHT
+	jmp return_corner_check 
+
+
+check_last_left:
+	lda new_direction
+	cmp #PAD_D
+	beq :+
+	lda #BACKGROUND_BODY_UP_RIGHT
+	jmp return_corner_check
+	
+	:
+	cmp #PAD_U
+	beq check_last_failed 
+	lda #BACKGROUND_BODY_DOWN_RIGHT
+	jmp return_corner_check 
+
+
+check_last_right:
+	lda new_direction
+	cmp #PAD_D 
+	beq :+ 
+	lda #BACKGROUND_BODY_UP_LEFT
+	jmp return_corner_check
+	
+	:
+	cmp #PAD_U
+	beq check_last_failed 
+	lda #BACKGROUND_BODY_DOWN_LEFT
+	jmp return_corner_check 
+
+
+check_last_failed:
+	lda #BACKGROUND_WALL_INDEX
+	jmp return_corner_check
+
+return_corner_check:
+	rts
+.endproc
+
+;*****************************************************************
+; Let the tail read the body part to decide on a new direction
+;*****************************************************************
+.segment "CODE"
+.proc tail_read_body
+	;First we save the snake tail piece position in temp pointer to get the grid idx
+	clc
+    lda #<snake_grid
+    adc current_tail_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_tail_index + 1
+    sta temp_pointer + 1
+	
+	ldy #0
+	lda (temp_pointer), y
+
+	; store the grid value where the temp pointer is pointing at into y
+	tay 
+
+	tya ; store the grid cell value back in a for comparisons
+	cmp #BACKGROUND_BODY_FAT_FIRST
+	bcc :+ ; we compare with the first fat value, if it is less we skip this part
+		ldx #0 
+		stx can_tail_move ;we set the tail_move bool to  false
+		sec
+		sbc #6 ; we substract 6 from the body piece to fall back to the original body piece to getthe new direction out
+		tay 
+	:
+
+	; Here we check if the tail sees either a vertical, horizontal or an empty cell
+	; in such cases we dont change the direction and let it simply continue
+	cmp #BACKGROUND_BODY_HORIZONTAL
+	beq check_tail_failed
+	cmp #BACKGROUND_BODY_VERTICAL
+	beq check_tail_failed
+	cmp #BACKGROUND_EMPTY_INDEX
+	beq check_tail_failed
+
+	; Here we handle the checks for each direction, and then jump into the corresponding label.
+	lda tail_direction
+	cmp #PAD_U
+	beq check_tail_up
+	cmp #PAD_D
+	beq check_tail_down
+	cmp #PAD_L
+	beq check_tail_left
+	cmp #PAD_R
+	beq check_tail_right
+	jmp check_tail_failed
+
+
+check_tail_up:
+	; check conditions for last direction being up ->means the next body piece can either 
+	; be DOWN-RIGHT or DOWN-LEFT, depending on the piece we will change the tail-dir accordingly
+	tya ; load direction
+	cmp #BACKGROUND_BODY_DOWN_RIGHT ; check if it is going left
+	beq :+ ; if it is not going left, check the right side instead
+	lda #PAD_L ; save the DOWN-RIGHT body shape
+	jmp check_tail_succes ; Add the piece
+	
+	:
+	cmp #BACKGROUND_BODY_DOWN_LEFT
+	beq check_tail_failed ; if not the right side, a bug has happened and we keep the same direction
+	lda #PAD_R
+	jmp check_tail_succes
+
+
+check_tail_down:
+	tya
+	cmp #BACKGROUND_BODY_UP_LEFT
+	beq :+
+	lda #PAD_R
+	jmp check_tail_succes
+	
+	:
+	cmp #BACKGROUND_BODY_UP_RIGHT
+	beq check_tail_failed
+	lda #PAD_L
+	jmp check_tail_succes
+
+check_tail_left:
+	tya
+	cmp #BACKGROUND_BODY_UP_RIGHT
+	beq :+
+	lda #PAD_D
+	jmp check_tail_succes
+	
+	:
+	cmp #BACKGROUND_BODY_DOWN_RIGHT
+	beq check_tail_failed
+	lda #PAD_U
+	jmp check_tail_succes
+
+check_tail_right:
+	tya
+	cmp #BACKGROUND_BODY_UP_LEFT
+	beq :+
+	lda #PAD_D
+	jmp check_tail_succes
+	
+	:
+	cmp #BACKGROUND_BODY_DOWN_LEFT
+	beq check_tail_failed
+	lda #PAD_U
+	jmp check_tail_succes
+
+
+check_tail_succes: ;the new direction, which was loaded into a, will now be stored into the tail direction
+	sta tail_direction
 	rts
 
-handle_start_screen_input:
-	lda gamepad
-	cmp #PAD_START ;checks if the start button is pressed
-	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
-		rts
+check_tail_failed: ; this is used for a return on branches
+	rts
 
-switch_to_game:
-	lda #1
-	sta current_screen_state ;stores the game screen state into the current screen state variable
-		rts
+.endproc
+
+;*****************************************************************
+; Move the tail by the tail_direction, this moves seperately from the head
+; but with the same speed as the head.
+;*****************************************************************
+
+.segment "CODE"
+.proc tail_movement
+
+; first we check the direction and branch accordingly into a different label
+lda tail_direction
+cmp #PAD_L
+beq move_tail_left
+cmp #PAD_R
+beq move_tail_right
+cmp #PAD_U
+beq move_tail_up
+cmp #PAD_D
+beq move_tail_down
+
+rts ; no direction found
+
+move_tail_left: ; if going left
+	lda SNAKE_TAIL_SPRITE_X ;we load our current tail x position into a
+	sec ; we set our carry for exact substraction
+	sbc #1 ; we substract 1 from the x position -> going left
+	sta SNAKE_TAIL_SPRITE_X ; we store our new position back
+	rts
+
+
+move_tail_right:
+	lda SNAKE_TAIL_SPRITE_X
+	clc
+	adc #1
+	sta SNAKE_TAIL_SPRITE_X
+	rts
+
+
+move_tail_up:
+	lda SNAKE_TAIL_SPRITE_Y
+	sec
+	sbc #1
+	sta SNAKE_TAIL_SPRITE_Y
+	rts
+
+
+move_tail_down:
+	lda SNAKE_TAIL_SPRITE_Y
+	clc
+	adc #1
+	sta SNAKE_TAIL_SPRITE_Y
+	rts
+.endproc
+
+
+;*****************************************************************
+; Apple //Kaat
+;*****************************************************************
+.segment "CODE"
+; random: (0-255) in A ; 16-bit Galois Linear-Feedback Shift Register (LFSR
+.proc random
+	lda rng_seed
+	ora rng_seed + 1
+	bne :+ ;Branch if Not Equal: only if zero flag is clear; a seed of 0 would keep giving 0 forever
+		lda #$A5 ; so give it a start value that isn't 0
+		sta rng_seed
+	:
+	ldy #8 ; 8 steps -> 8 new random bits
+	lda rng_seed
+	step:
+		asl ; shift low byte left, bit 7 falls into the carry flag
+		rol rng_seed + 1 ; carry goes into high byte, bit 15 falls into the carry
+		bcc :+ ; only eor if the bit that fell out was a 1
+			eor #$39
+		:
+		dey
+		bne step
+	sta rng_seed ; remember it for the next call
+	rts
+.endproc
+
+; apple on a random empty cell inside the grid
+; never on body piece / on snake head
+; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
+; the apple sprite is placed on top of it
+; Uses: temp_pointer, temp_variable, grid_row, grid_column
+.proc spawn_apple
+	; set which sprite and which palette the apple uses
+	lda #APPLE_TILE_INDEX
+	sta APPLE_SPRITE_TILE ; set which index of sprite we are using
+	lda #APPLE_ATTRIBUTES
+	sta APPLE_SPRITE_ATTRIBUTE ; set attributes
+
+random_column:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+	bcs random_column ; so try again with a new number
+	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_X ; skip the left wall
+	sta APPLE_SPRITE_X ; set X
+
+random_row:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+	bcs random_row
+	asl ; x8 -> pixel offset of the row
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	sta APPLE_SPRITE_Y ; set Y
+
+	; make sure we didn't spawn on top of the snake head
+	jsr apple_overlap
+	bcs random_column ; carry set -> it overlaps, so pick a new location
+
+	; calculate the grid index of the apple and remember it
+	ldx APPLE_SPRITE_X
+	ldy APPLE_SPRITE_Y
+	jsr calculate_grid_index ; X = index low byte, Y = index high byte
+	stx current_fruit_index
+	sty current_fruit_index + 1
+
+	; make sure the cell in snake_grid is empty (no body piece)
+	clc
+	lda #<snake_grid ; temp_pointer = snake_grid + index
+	adc current_fruit_index
+	sta temp_pointer
+	lda #>snake_grid
+	adc current_fruit_index + 1
+	sta temp_pointer + 1
+	ldy #0 ; indirect address needs an offset even if 0
+	lda (temp_pointer), y
+	cmp #BACKGROUND_EMPTY_INDEX
+	bne random_column ; cell is taken, pick a new location
+
+	; spawn the fruit into the snake_grid
+	lda #BACKGROUND_FRUIT_INDEX
+	sta (temp_pointer), y
+
+	; calculating the PPU address setting temp_pointer to fruit_index
+	lda current_fruit_index
+	sta temp_pointer
+	lda current_fruit_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where our temp_pointer = ppu adress and a = tile index
+	lda #BACKGROUND_FRUIT_INDEX
+	jsr add_nmi_changed_tiles
+	rts
+.endproc
+
+; remove_fruit: sets the cell at current_fruit_index back to empty, in snake_grid and on screen
+; Uses: temp_pointer, temp_variable, grid_row, grid_column
+.proc remove_fruit
+	; empty the cell in the snake_grid
+	clc
+	lda #<snake_grid ; temp_pointer = snake_grid + index
+	adc current_fruit_index
+	sta temp_pointer
+	lda #>snake_grid
+	adc current_fruit_index + 1
+	sta temp_pointer + 1
+	lda #BACKGROUND_EMPTY_INDEX
+	ldy #0
+	sta (temp_pointer), y
+
+	; calculating the PPU address setting temp_pointer to fruit_index
+	lda current_fruit_index
+	sta temp_pointer
+	lda current_fruit_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where our temp_pointer = ppu adress and a = tile index
+	lda #BACKGROUND_EMPTY_INDEX
+	jsr add_nmi_changed_tiles
+	rts
+.endproc
+
+; apple_overlap: checks if the snake head overlaps the apple
+; carry flag = 1 if they overlap, carry flag = 0 if they don't
+.proc apple_overlap
+	; check the distance on the X axis
+	lda SNAKE_HEAD_SPRITE_X ; oam + 3 ; get head X
+	sec
+	sbc APPLE_SPRITE_X ; head X - apple X
+	bcs :+ ; carry set means the result is positive
+		; result is negative, so flip it to get the distance (two's complement)
+		eor #$FF ; carry is 0 here, so adc #1 adds exactly 1
+		adc #1
+	:
+	cmp #APPLE_SIZE ; carry = 1 if distance >= 8 -> not touching
+	bcs no_overlap
+
+	; check the distance on the Y axis
+	lda SNAKE_HEAD_SPRITE_Y ; get head Y
+	sec
+	sbc APPLE_SPRITE_Y ; head Y - apple Y
+	bcs :+
+		eor #$FF
+		adc #1
+	:
+	cmp #APPLE_SIZE
+	bcs no_overlap
+
+	; both distances are smaller than 8, so the sprites overlap
+	sec
+	rts
+no_overlap:
+	clc
+	rts
+.endproc
+
+; update_apple: call this every frame in the mainloop
+; if the head overlaps the apple, add 10 to the score and spawn a new apple
+.proc update_apple
+	; advance the random number every frame, so the next apple location
+	; depends on how long the player took to get there
+	jsr random
+
+	jsr apple_overlap
+	bcc no_pickup ; carry clear -> head isn't touching the apple
+		
+		; let head spawn a fat piece
+		lda #1
+		sta can_spawn_fat
+		; 
+
+		jsr add_score ; picked up an apple -> add to score
+		jsr remove_fruit ; clear the old fruit tile from the grid
+		jsr spawn_apple ; place a new apple somewhere else
+no_pickup:
+	rts
+.endproc
+
+
+;*****************************************************************
+; End of Apple by Kaat
+;*****************************************************************
+
+
+
+;*****************************************************************
+; code for checking current cell -> By Bas (except for death)
+;*****************************************************************
+.segment "CODE"
+.proc check_death
+
+check_x_out_of_borders: ;first check if the x pos is out of the borders
+	lda SNAKE_HEAD_SPRITE_X ; get current X
+	cmp #7 ; this corresponded with the border after repeated trial and error
+	beq dead
+	cmp #241 ; this corresponded with the border after repeated trial and error
+	beq dead
+
+check_y_out_of_borders: ;second check is for the y value being in/out of the borders 
+	lda SNAKE_HEAD_SPRITE_Y ; get current Y
+	cmp #6 ; this corresponded with the border after repeated trial and error
+	beq dead
+	cmp #208 ; this corresponded with the border after repeated trial and error
+	beq dead
+
+store_temp_ptr: ; save the current cell into temp pointer
+	clc
+    lda #<snake_grid
+    adc current_head_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_head_index + 1
+    sta temp_pointer + 1
+
+
+check_cell: ; we then check and see what the current cell is
+	ldy #0
+	lda (temp_pointer), y
+	cmp #BACKGROUND_EMPTY_INDEX ;if it is the background, we return early
+	bne :+
+		rts ; we return because we did not die.
+	:
+	cmp #BACKGROUND_FRUIT_INDEX ;if not the fruit, or an empty cell, the snake should die.
+	bne dead
+		rts;
+
+dead:
+	; the snake is dead if we reach this part
+	lda #STATE_DEAD
+	sta gamestate
+	rts
 
 .endproc
 
@@ -1325,54 +2069,7 @@ switch_to_game:
 
 		lda #$45 ; sprite for E
 			sta PPU_VRAM_IO ; draws E
-	
 
-	lda #1
-	sta skip_mainloop ;skips the mainloop => wait for start input
-
-	rts
-.endproc
-
-.segment "CODE"
-.proc set_scroll_to_start
-;checks is the current screen is the start screen
-	lda current_screen_state
-	cmp #0
-	beq scroll
-	rts
-
-;sets the scroll to the start screen
-scroll:
-	lda #0 ;set x Scroll
-	sta PPU_SCROLL ;store x scroll
-	lda #239 ;set y Scroll
-	sta PPU_SCROLL ;store y scroll
-	rts
-.endproc
-
-.segment "CODE"
-.proc transition_to_start_screen
-;TODO add transitions
-.endproc
-
-.segment "CODE"
-.proc set_scroll_to_game
-;checks is the current screen is the game screen
-	lda current_screen_state
-	cmp #1
-	beq scroll
-	rts
-
-;sets the scroll to the start screen
-scroll:
-	lda #0
-	sta PPU_SCROLL
-	lda #0
-	sta PPU_SCROLL
-
-continue_mainloop:
-	lda #0
-	sta skip_mainloop ;continues the full mainloop if set to 0
 	rts
 .endproc
 
@@ -1392,7 +2089,7 @@ continue_mainloop:
 		bne loop_row ;continues the loop until y is 0
 
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
-	draw_snake_label:
+	draw_death_label:
 
 		lda #$59 ; sprite for Y
 			sta PPU_VRAM_IO ; draws Y
@@ -1417,6 +2114,90 @@ continue_mainloop:
 
 		lda #$44 ; sprite for D
 			sta PPU_VRAM_IO ; draws D
+	rts
+.endproc
+
+.segment "CODE"
+.proc scroll_to_secondary_namespace
+;sets the scroll to the bottom namespace
+scroll:
+	lda #0 ;set x Scroll
+	sta PPU_SCROLL ;store x scroll
+	lda #239 ;set y Scroll
+	sta PPU_SCROLL ;store y scroll
+	rts
+.endproc
+
+.segment "CODE"
+.proc scroll_to_main_namespace
+;sets the scroll to the top namespace
+scroll:
+	lda #0
+	sta PPU_SCROLL
+	lda #0
+	sta PPU_SCROLL
+	rts
+.endproc
+
+.segment "CODE"
+.proc check_screen_input
+	lda gamestate
+	;The player should only be able to change the screen under certain conditions 
+	;e.g. The Start screen can only be switched to if the player dies or if he exits through the pause menu
+
+	cmp #STATE_START ;Checks if the current screen state is the start screen
+	beq handle_start_screen_input ;branches if the current screen is the start screen
+
+	cmp #STATE_PLAYING
+	beq handle_playing_screen_input
+
+	cmp #STATE_PAUSED
+	beq handle_pause_screen_input
+
+	cmp #STATE_DEAD
+	beq handle_dead_screen_input ;branches if the current game state is dead
+
+	rts
+
+handle_start_screen_input:
+	lda gamepad
+	cmp #PAD_START ;checks if the start button is pressed
+	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
+	rts
+
+handle_playing_screen_input:
+	lda gamepad
+	cmp #PAD_SELECT ;checks if the select button is pressed
+	beq switch_to_pause ;branches if the select button is pressed to switch to the pause screen
+	rts
+
+handle_pause_screen_input:
+	lda gamepad
+	cmp #PAD_SELECT ;checks if the select button is pressed
+	beq switch_to_game;branches if the select button is pressed to switch to the game screen
+	cmp #PAD_START ;checks if the start button is pressed
+	beq set_restart ;branches if the start button is pressed to restart the game
+
+handle_dead_screen_input:
+	lda gamepad
+	cmp #PAD_SELECT
+	beq set_restart
+	rts
+
+switch_to_game:
+	lda #STATE_PLAYING
+	sta gamestate ;stores the game screen state into the current screen state variable
+	rts
+
+switch_to_pause:
+	jsr scroll_to_secondary_namespace
+	lda #STATE_PAUSED
+	sta gamestate
+	rts
+
+set_restart:
+	lda #1
+	sta restart_variable
 	rts
 .endproc
 
