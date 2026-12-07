@@ -86,8 +86,8 @@ BACKGROUND_BODY_UP_RIGHT = 9
 
 BACKGROUND_BODY_FAT_FIRST = 10
 
-BACKGROUND_HEAD_TILE	= 16
-BACKGROUND_TAIL_TILE	= 17
+BACKGROUND_TELEPORT_ENTRY_RIGHT	= 16
+BACKGROUND_TELEPORT_ENTRY_LEFT	= 17
 ; Grass decoration tiles, only used for drawing: snake_grid keeps BACKGROUND_EMPTY_INDEX for empty cells ; picked in grass_tile
 GRASS_TILE_FIRST = $60 ; decoration tiles $10-$14 (CHR $0100-$0140)
 GRASS_TILE_COUNT = 5
@@ -103,6 +103,15 @@ GRASS_SPRITE_MAX_PER_ROW = 5 ; parameter: max grass decorations on the same grid
 .assert GRASS_SPRITE_COUNT <= SNAKE_GRID_ROWS * GRASS_SPRITE_MAX_PER_ROW, error, "not enough rows for this many grass sprites"
 .assert GRASS_SPRITE_COUNT <= 32, error, "grass_sprites_init uses bmi on the OAM offset, so max 32 sprites (offset < 128)"
 GRASS_SPRITE_ATTRIBUTES = %00000010 ; sprite palette 10 (sp2, the pink colours)
+BACKGROUND_TELEPORT_ENTRY_UP	= 18
+BACKGROUND_TELEPORT_ENTRY_DOWN	= 19
+
+BACKGROUND_TELEPORT_EXIT_RIGHT 	= 20
+BACKGROUND_TELEPORT_EXIT_LEFT 	= 21
+BACKGROUND_TELEPORT_EXIT_UP 	= 22
+BACKGROUND_TELEPORT_EXIT_DOWN 	= 23
+
+BACKGROUND_TELEPORT_POINT	 	= 24 ; Location where the snake will be teleporting to.
 
 ; Sprite tile indices
 HEAD_SPRITE_VERTICAL	= 1
@@ -110,6 +119,8 @@ HEAD_SPRITE_HORIZONTAL	= 2
 
 TAIL_SPRITE_VERTICAL	= 3
 TAIL_SPRITE_HORIZONTAL	= 4
+
+
 
 ; gamestate indices
 STATE_START		= 0
@@ -145,7 +156,7 @@ APPLE_SIZE = 8 ; sprites are 8x8 pixels
 ;gamemodes
 GAMEMODE_BASE				= 0
 GAMEMODE_WALL				= 1
-; GAMEMODE_TELEPORTATION	= 2
+GAMEMODE_TELEPORTATION		= 2
 ; GAMEMODE_MULTIPLAYER		= 3
 
 GAMEMODE_LABEL_COL			= 9
@@ -205,7 +216,10 @@ INES_SRAM   = 0 ; 1 = battery backed SRAM at $6000-7FFF
 .segment "ZEROPAGE"
 
 temp_variable: 				.res 1 ; General-purpose 8 bits variable
+temp_x:						.res 1 ; used in turning grid idx into x pos
+temp_y:						.res 1 ; used in turning grid idx into y pos
 temp_pointer: 				.res 2 ; General-purpose 16-bit pointer
+temp_index:					.res 2 ; Temporary index
 
 nmi_ready:					.res 1 ; set to 1 to push a PPU frame update, 
 					   		       ; 2 to turn rendering off next NMI
@@ -217,11 +231,15 @@ gamemode:					.res 1	; enumeration of the gamemodes
 									; 1: random wall place when eating fruit
 									; 2: teleportation
 									; 3: 2 player
-; Special gamemode variables
+
+;variables for randomly assigning locations to cells
 random_cell_x:				.res 1 ; used in the random cell generation for an x position
 random_cell_y:				.res 1 ; used in the random cell generation for a  y position
 random_cell_index:			.res 2 ; used for holding the random cell index
 random_cell_placement_idx:	.res 1 ; used for holding the cell to place on the grid
+
+; Special gamemode variables
+teleport_endpoint_index:	.res 2 ; used to get the new index to teleport towards
 
 ; snake variables
 tail_direction:				.res 1 ;
@@ -536,7 +554,7 @@ snake_initialisation: ;initializations of the snake variables
     sbc #SNAKE_GRID_COLUMNS
     sta current_head_index
 
-	lda #GAMEMODE_BASE
+	lda #GAMEMODE_TELEPORTATION
 	sta gamemode
 
 	lda #1
@@ -1143,24 +1161,7 @@ end_tail_index_change:
     adc current_head_index + 1
     sta temp_pointer + 1
 
-	; store our next body piece into X
-	ldx background_placement_idx
-
-	lda can_spawn_fat ; we check the bool if we ate a fruit ( spawn a fat piece )
-	cmp #0 ; if it is 0, we skip this
-	beq :+
-		ldy #6 ;we load 6 into our Y register
-		sty can_spawn_fat
-	:
-	clc ; clear the carry
-	txa ; we load our new piece from x into a
-	adc can_spawn_fat 	; we add our can_spawn_fat to our A -> if fat piece wasnt created
-						; it will add a 0, else it will add a 6 (and jump over all the normal
-						; pieces to the fat piece with the same directions)
-						; this requires the fat piece to be ordered the same way
-						; in the sprite sheet as the normal body pieces.
-	ldy #0 
-	sty can_spawn_fat ;we then reset our fat piece back to 0
+	jsr look_for_body_piece
 
 	; spawn it into the snake_grid
 	ldy #0	;indirect address needs an offset even if 0
@@ -1178,6 +1179,56 @@ end_tail_index_change:
 	pla ; pulling our tile index
 	jsr add_nmi_changed_tiles
 
+	rts
+.endproc
+
+.proc look_for_body_piece ;return an X value of the body piece of choice
+
+	; store our next body piece into X
+	ldx background_placement_idx
+
+
+	lda can_spawn_fat ; we check the bool if we ate a fruit ( spawn a fat piece )
+	cmp #0 ; if it is 0, we skip this
+	beq :+
+		lda gamemode
+		cmp #GAMEMODE_TELEPORTATION
+		beq teleportation_piece_selection
+
+		ldy #6 ;we load 6 into our Y register
+		sty can_spawn_fat
+	:
+	clc ; clear the carry
+	txa ; we load our new piece from x into a
+	adc can_spawn_fat 	; we add our can_spawn_fat to our A -> if fat piece wasnt created
+						; it will add a 0, else it will add a 6 (and jump over all the normal
+						; pieces to the fat piece with the same directions)
+						; this requires the fat piece to be ordered the same way
+						; in the sprite sheet as the normal body pieces.
+	ldy #0 
+	sty can_spawn_fat ;we then reset our fat piece back to 0
+	rts
+teleportation_piece_selection:
+	lda direction
+	cmp #PAD_L
+	bne :+
+		ldx #BACKGROUND_TELEPORT_ENTRY_RIGHT
+	:
+	cmp #PAD_R
+	bne :+
+		ldx #BACKGROUND_TELEPORT_ENTRY_LEFT
+	:
+	cmp #PAD_U
+	bne :+
+		ldx #BACKGROUND_TELEPORT_ENTRY_DOWN
+	:
+	cmp #PAD_D
+	bne :+
+		ldx #BACKGROUND_TELEPORT_ENTRY_UP
+	:
+	ldy #0 
+	sty can_spawn_fat ;we then reset our fat piece back to 0
+	txa
 	rts
 .endproc
 
@@ -1316,6 +1367,16 @@ init_row:
     rts
 .endproc
 
+;*****************************************************************
+; Helper function - calculate a sprite coordinate from grid index
+; Input:  X = grid index
+; Output: temp_x = sprite X coordinate
+;         temp_y = sprite Y coordinate
+;*****************************************************************
+.segment "CODE"
+.proc calculate_sprite_position
+
+.endproc
 ;*****************************************************************
 ; Helper function - calculate grid index from sprite coordinates
 ; Input:  X = sprite X coordinate
@@ -2512,7 +2573,6 @@ no_overlap:
 .endproc
 ;*****************************************************************
 ; code for spawning walls randomly upon eating fruit. Requires gamemode to be 1
-; contains: Kaat's random spawning code + overlap checking code
 ;*****************************************************************
 .segment "CODE"
 .proc spawn_wall
@@ -2522,6 +2582,39 @@ no_overlap:
 
 	lda #BACKGROUND_WALL_INDEX
 	jsr cell_spawn_random_pos
+	rts
+
+.endproc
+;*****************************************************************
+; code for handling teleportation of the snake
+;*****************************************************************
+.segment "CODE"
+.proc create_teleport_point
+	lda #BACKGROUND_TELEPORT_POINT
+	jsr cell_spawn_random_pos
+
+	lda random_cell_index
+	sta teleport_endpoint_index
+	lda random_cell_index + 1
+	sta teleport_endpoint_index + 1
+	rts
+
+.endproc
+.proc handle_teleport
+	lda teleport_endpoint_index
+	sta current_head_index
+	lda teleport_endpoint_index + 1
+	sta current_head_index + 1
+
+	ldx current_head_index
+	ldy current_head_index + 1
+	jsr calculate_sprite_position
+	
+	ldx temp_x
+	ldy temp_y
+	
+	stx SNAKE_HEAD_SPRITE_X
+	sty SNAKE_HEAD_SPRITE_Y
 	rts
 
 .endproc
@@ -2558,6 +2651,10 @@ store_temp_ptr: ; save the current cell into temp pointer
 check_cell: ; we then check and see what the current cell is
 	ldy #0
 	lda (temp_pointer), y
+	cmp #BACKGROUND_TELEPORT_POINT ;if it is the background, we return early
+	bne :+
+		rts ; we return because we did not die.
+	:
 	cmp #BACKGROUND_EMPTY_INDEX ;if it is the background, we return early
 	bne :+
 		rts ; we return because we did not die.
@@ -2568,6 +2665,11 @@ check_cell: ; we then check and see what the current cell is
 		cmp #GAMEMODE_WALL
 		bne :+
 			jsr spawn_wall
+		:
+		cmp #GAMEMODE_TELEPORTATION
+		bne :+
+			jsr handle_teleport
+			jsr create_teleport_point
 		:
 		rts;
 
@@ -3004,6 +3106,12 @@ switch_to_game:
 		lda #2
 		sta select_button_latch
 	 ;	pause screen buffered in main loop
+	:
+
+	lda gamemode
+	cmp #GAMEMODE_TELEPORTATION
+	bne :+
+		jsr create_teleport_point
 	:
 	rts
 
