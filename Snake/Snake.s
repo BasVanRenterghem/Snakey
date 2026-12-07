@@ -532,7 +532,7 @@ paletteloop:
  	sta SNAKE_HEAD_SPRITE_Y ; set Y
  	lda #SNAKE_HEAD_START_POS_X
  	sta SNAKE_HEAD_SPRITE_X ; set X
- 	lda #1
+ 	lda #4
  	sta SNAKE_HEAD_SPRITE_TILE ; set which index of sprite we are using
 	;settign any to 1 will do -> 
 	;bit 7: flip vertically
@@ -555,7 +555,7 @@ paletteloop:
  	sta SNAKE_TAIL_SPRITE_Y ; set Y
 	lda #SNAKE_TAIL_START_POS_X
  	sta SNAKE_TAIL_SPRITE_X ; set X
- 	lda #2
+ 	lda #6
  	sta SNAKE_TAIL_SPRITE_TILE ; set pattern + (1 * 4)
  	lda #%00000000
  	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set atttibutes
