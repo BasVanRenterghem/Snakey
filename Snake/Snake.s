@@ -384,9 +384,15 @@ loop:
 	sta PPU_SCROLL   ; set x offset to 0
 	sta PPU_SCROLL   ; set y offset to 0
 
+
 	; enable rendering
-	lda #%00011110 
-	sta PPU_MASK
+	ldx #%00011110
+	lda gamestate
+	cmp #STATE_DEAD
+	bne :+
+		ldx #%00011111
+	:
+	stx PPU_MASK
 
 	; flag PPU update complete
 	ldx #0
@@ -664,8 +670,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 	jmp end_of_mainloop
 
 dead_state_handler:
-	lda #%00011111
-    sta PPU_MASK
 	jmp end_of_mainloop
 
 pause_state_handler:
