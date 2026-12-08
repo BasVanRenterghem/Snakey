@@ -240,6 +240,10 @@ random_cell_placement_idx:	.res 1 ; used for holding the cell to place on the gr
 
 ; Special gamemode variables
 teleport_endpoint_index:	.res 2 ; used to get the new index to teleport towards
+can_spawn_teleport_exit:	.res 1 ; used to check if the head_spawn_body_piece should spawn exit or entry
+next_teleport_index:		.res 10; can hold up to 5 positions
+
+
 
 ; snake variables
 tail_direction:				.res 1 ;
@@ -517,6 +521,7 @@ snake_initialisation: ;initializations of the snake variables
 
 	lda #0
 	sta can_spawn_fat ;do not allow a fat piece to spawn right of the bat
+	sta can_spawn_teleport_exit
 
 	; TODO change the name of the song
 	; prepare BGM for songtable, in this case, defined in music.s
@@ -1209,6 +1214,9 @@ end_tail_index_change:
 	sty can_spawn_fat ;we then reset our fat piece back to 0
 	rts
 teleportation_piece_selection:
+	lda can_spawn_teleport_exit
+	cmp #0
+	bne teleport_piece_exit
 	lda direction
 	cmp #PAD_L
 	bne :+
@@ -1226,7 +1234,32 @@ teleportation_piece_selection:
 	bne :+
 		ldx #BACKGROUND_TELEPORT_ENTRY_UP
 	:
-	ldy #0 
+	ldy #0
+	sty can_spawn_teleport_exit
+	jmp teleport_piece_end
+
+teleport_piece_exit:
+	lda direction
+	cmp #PAD_L
+	bne :+
+		ldx #BACKGROUND_TELEPORT_EXIT_LEFT
+	:
+	cmp #PAD_R
+	bne :+
+		ldx #BACKGROUND_TELEPORT_EXIT_RIGHT
+	:
+	cmp #PAD_U
+	bne :+
+		ldx #BACKGROUND_TELEPORT_EXIT_UP
+	:
+	cmp #PAD_D
+	bne :+
+		ldx #BACKGROUND_TELEPORT_EXIT_DOWN
+	:
+	ldy #0
+	jmp teleport_piece_end
+
+teleport_piece_end:
 	sty can_spawn_fat ;we then reset our fat piece back to 0
 	txa
 	rts
@@ -1369,13 +1402,59 @@ init_row:
 
 ;*****************************************************************
 ; Helper function - calculate a sprite coordinate from grid index
-; Input:  X = grid index
-; Output: temp_x = sprite X coordinate
-;         temp_y = sprite Y coordinate
+; Input:  temp_index	= index of the object to find
+; Output: temp_x		= sprite X coordinate
+;         temp_y		= sprite Y coordinate
 ;*****************************************************************
 .segment "CODE"
 .proc calculate_sprite_position
+    ldx #0
 
+divide_loop_for_pos:
+
+    lda temp_index + 1
+	cmp #0
+    bne subtract_columns
+
+    lda temp_index
+    cmp #SNAKE_GRID_COLUMNS
+    bcc divide_done_for_pos
+
+subtract_columns:
+
+    sec
+    lda temp_index
+    sbc #SNAKE_GRID_COLUMNS
+    sta temp_index
+
+    lda temp_index + 1
+    sbc #0
+    sta temp_index + 1
+
+    inx
+    jmp divide_loop_for_pos
+
+divide_done_for_pos:
+
+    stx temp_x
+    lda temp_index
+    sta temp_y
+	clc
+	adc #1
+    asl
+    asl
+    asl
+	clc
+	adc #%111
+    sta temp_y
+
+    lda temp_x
+    asl
+    asl
+    asl
+    sta temp_x
+
+    rts
 .endproc
 ;*****************************************************************
 ; Helper function - calculate grid index from sprite coordinates
@@ -1927,11 +2006,56 @@ return_corner_check:
 	bcc :+ ; we compare with the first fat value, if it is less we skip this part
 		ldx #0 
 		stx can_tail_move ;we set the tail_move bool to  false
+
+		lda gamemode
+		cmp #GAMEMODE_TELEPORTATION
+		beq teleport_direction_check
+
+		tya
 		sec
 		sbc #6 ; we substract 6 from the body piece to fall back to the original body piece to getthe new direction out
 		tay 
 	:
+	jmp general_direction_check
 
+teleport_direction_check:
+	jsr tail_remove_body_piece
+
+	jsr handle_tail_teleport
+	clc
+    lda #<snake_grid
+    adc current_tail_index
+    sta temp_pointer
+    lda #>snake_grid
+    adc current_tail_index + 1
+    sta temp_pointer + 1
+
+	ldy #0
+	lda (temp_pointer), y
+	tay
+
+	cmp #BACKGROUND_TELEPORT_EXIT_LEFT
+	bne :+
+		lda #PAD_L
+		jmp check_tail_succes
+	:
+	cmp #BACKGROUND_TELEPORT_EXIT_RIGHT
+	bne :+
+		lda #PAD_R
+		jmp check_tail_succes
+	:
+	cmp #BACKGROUND_TELEPORT_EXIT_UP
+	bne :+
+		lda #PAD_U
+		jmp check_tail_succes
+	:
+	cmp #BACKGROUND_TELEPORT_EXIT_DOWN
+	bne :+
+		lda #PAD_D
+		jmp check_tail_succes
+	:
+	jmp check_tail_failed
+general_direction_check:
 	; Here we check if the tail sees either a vertical, horizontal or an empty cell
 	; in such cases we dont change the direction and let it simply continue
 	cmp #BACKGROUND_BODY_HORIZONTAL
@@ -2294,6 +2418,8 @@ no_overlap:
 		jsr add_score ; picked up an apple -> add to score
 		jsr remove_fruit ; clear the old fruit tile from the grid
 		jsr spawn_apple ; place a new apple somewhere else
+		
+		jsr fruit_eaten_extra_effects ; a subroutine for handling apple effects depending on the gamemode
 no_pickup:
 	rts
 .endproc
@@ -2600,23 +2726,79 @@ no_overlap:
 	rts
 
 .endproc
-.proc handle_teleport
-	lda teleport_endpoint_index
-	sta current_head_index
-	lda teleport_endpoint_index + 1
-	sta current_head_index + 1
 
-	ldx current_head_index
-	ldy current_head_index + 1
+;a helper function for teleporting: 
+; input:	x -> new index 
+; output:	teleport_endpoint_index	-> index where the object got teleported to
+;			x 						-> x position on screen
+;			y						-> y position on screen
+.proc handle_tail_teleport
+
+	lda next_teleport_index
+	sta current_tail_index
+	sta temp_index
+
+	lda next_teleport_index + 1
+	sta current_tail_index + 1
+	sta temp_index + 1
+
+
 	jsr calculate_sprite_position
 	
 	ldx temp_x
 	ldy temp_y
+
+	stx SNAKE_TAIL_SPRITE_X
+	sty SNAKE_TAIL_SPRITE_Y
+	rts
+.endproc
+.proc handle_head_teleport
+
+	jsr head_spawn_body_piece
+	lda #1
+	sta can_spawn_fat
+	sta can_spawn_teleport_exit
+
+
+	lda teleport_endpoint_index
+	sta next_teleport_index
+	sta current_head_index
+	sta temp_index
+
+	lda teleport_endpoint_index + 1
+	sta next_teleport_index + 1
+	sta current_head_index + 1
+	sta temp_index + 1
+
+
+	jsr calculate_sprite_position
 	
+	ldx temp_x
+	ldy temp_y
+
 	stx SNAKE_HEAD_SPRITE_X
 	sty SNAKE_HEAD_SPRITE_Y
 	rts
-
+.endproc
+;*****************************************************************
+; Fruit eaten extra things
+;*****************************************************************
+.segment "CODE"
+.proc fruit_eaten_extra_effects
+check_gamemode_for_effect:
+	lda gamemode
+	cmp #GAMEMODE_WALL
+	bne :+
+		jsr spawn_wall
+		rts
+	:
+	cmp #GAMEMODE_TELEPORTATION
+	bne :+
+		jsr handle_head_teleport
+		jsr create_teleport_point
+		rts
+	:
+	rts
 .endproc
 ;*****************************************************************
 ; code for checking current cell -> By Bas (except for death)
@@ -2661,16 +2843,6 @@ check_cell: ; we then check and see what the current cell is
 	:
 	cmp #BACKGROUND_FRUIT_INDEX ;if not the fruit, or an empty cell, the snake should die.
 	bne dead
-		lda gamemode
-		cmp #GAMEMODE_WALL
-		bne :+
-			jsr spawn_wall
-		:
-		cmp #GAMEMODE_TELEPORTATION
-		bne :+
-			jsr handle_teleport
-			jsr create_teleport_point
-		:
 		rts;
 
 dead:
