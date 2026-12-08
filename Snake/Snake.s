@@ -88,6 +88,21 @@ BACKGROUND_BODY_FAT_FIRST = 10
 
 BACKGROUND_HEAD_TILE	= 16
 BACKGROUND_TAIL_TILE	= 17
+; Grass decoration tiles, only used for drawing: snake_grid keeps BACKGROUND_EMPTY_INDEX for empty cells ; picked in grass_tile
+GRASS_TILE_FIRST = $10 ; decoration tiles $10-$14 (CHR $0100-$0140)
+GRASS_TILE_COUNT = 5
+
+; Pink flowers decorations r sprites (sprite tiles $0B-$0F, CHR $10B0-$10F0)
+; NES draws max 8 sprites on one scanline, sprites after the 8th disappear on that line
+; sprite slots 0-2 r head, tail and apple, max 5 grass sprites on one grid row
+GRASS_SPRITE_FIRST_TILE = $0B
+GRASS_SPRITE_TILE_COUNT = 5 ; $0B-$0F
+GRASS_SPRITE_COUNT = 13 ; parameter: how many grass decorations are on the field
+GRASS_SPRITE_MAX_PER_ROW = 5 ; parameter: max grass decorations on the same grid row (= same height)
+.assert GRASS_SPRITE_MAX_PER_ROW <= 5, error, "max 8 sprites per line: head + tail + apple + 5 grass"
+.assert GRASS_SPRITE_COUNT <= SNAKE_GRID_ROWS * GRASS_SPRITE_MAX_PER_ROW, error, "not enough rows for this many grass sprites"
+.assert GRASS_SPRITE_COUNT <= 32, error, "grass_sprites_init uses bmi on the OAM offset, so max 32 sprites (offset < 128)"
+GRASS_SPRITE_ATTRIBUTES = %00000010 ; sprite palette 10 (sp2, the pink colours)
 
 ; Sprite tile indices
 HEAD_SPRITE_VERTICAL	= 1
@@ -118,6 +133,9 @@ APPLE_SPRITE_Y              = oam + 8
 APPLE_SPRITE_TILE           = oam + 9
 APPLE_SPRITE_ATTRIBUTE      = oam + 10
 APPLE_SPRITE_X              = oam + 11
+
+; Pink flowers decoration sprites start at sprite slot 3, GRASS_SPRITE_COUNT slots (3-15)
+GRASS_SPRITE_OAM            = oam + 12
 
 ; Apple sprite values
 APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
@@ -208,6 +226,11 @@ current_fruit_index: 		.res 2 ; the index the fruit is currently on, easy to com
 
 rng_seed:					.res 2 ;  Reserve 2 bytes (16 bit), used for apple spawning randomness
 
+grass_seed:					.res 2 ; seed of the grass layout, taken from rng_seed when START is pressed -> new layout every game
+grass_tile_temp:			.res 1 ; temporary storage of the picked grass tile in grass_tile
+grass_sprite_offset:		.res 1 ; OAM offset of the sprite being placed in grass_sprites_init (sprite number * 4)
+grass_sprite_x:				.res 1 ; temporary sprite X in grass_sprites_init
+
 grid_row: 					.res 1 ; temporary grid row used by calculate_grid_ppu_address
 grid_column: 				.res 1 ; temporary grid column used by calculate_grid_ppu_address
 
@@ -239,7 +262,7 @@ palette: .res 32 ; current palette buffer
 
 nmi_changed_tiles_queue: .res GRID_TILE_UPDATES_MAX_OFFSET ; 10 entries × 3 bytes (tile index + 16-bit PPU address)
 
-snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding) 
+snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls) x 26 (-2 walls -2 score padding)
 
 
 ; ADD FAMISTUDIO ENGINE INTO PROGRAM
@@ -433,6 +456,7 @@ paletteloop:
 	sty current_tail_index + 1
  	
 	jsr spawn_apple ;spawn in apple before game starts
+	jsr grass_sprites_init ; place the pink flower decoration sprites
  	; get the screen to render
  	jsr ppu_wait_update
 
@@ -742,6 +766,7 @@ playing_state_handler: ; the gamestate of the main gameloop
 
 	; check if the head has entered a cell completely
 	jsr cell_entered
+
 	jmp end_of_mainloop
 
 dead_state_handler:
@@ -757,7 +782,13 @@ pause_state_handler:
 
 start_state_handler:
     jsr scroll_to_secondary_namespace ;Scrolls to the starting menu
+	jsr random ; advance the apple randomizer every frame, how long the player waits makes the grass random
     jsr check_screen_input ;checks if the start screen was pressed and changes the gamestate
+	lda gamestate
+	cmp #STATE_PLAYING
+	bne :+ ; still on the start screen
+		jsr new_grass_layout ; START was pressed -> new random grass for this game
+	:
 	jmp end_of_mainloop
 
 end_of_mainloop:
@@ -1035,7 +1066,6 @@ end_tail_index_change:
 	ldy #0	;indirect address needs an offset even if 0
     sta (temp_pointer), y
 
-	pha ; preserving our tile index in stack
 	; calculating the PPU address setting temp_pointer to head_index
 	lda current_tail_index
 	sta temp_pointer
@@ -1043,8 +1073,11 @@ end_tail_index_change:
 	sta temp_pointer + 1
 	jsr calculate_grid_ppu_address
 
+	; on screen the empty cell gets its own grass tile back
+	; (calculate_grid_ppu_address just set grid_row and grid_column, that's the input of grass_tile)
+	jsr grass_tile ; A = grass tile of this cell (doesn't change temp_pointer)
+
 	; calling subroutine where out temp_pointer = ppu adress and a = tile index
-	pla ; pulling our tile index
 	jsr add_nmi_changed_tiles
 
 	rts
@@ -1415,11 +1448,22 @@ end_control_check:
  	ldx #SNAKE_GRID_ROWS
  	field_loop:
  		lda #BACKGROUND_WALL_INDEX	; left wall
- 		STA PPU_VRAM_IO	
-		
+ 		STA PPU_VRAM_IO
+
  		ldy #0
  		read_field_loop:
 			lda (temp_pointer), y
+			cmp #BACKGROUND_EMPTY_INDEX ;grass background
+			bne :+ ; not an empty cell -> draw the grid value as it is
+				; grass_tile needs the grid row and column: row = SNAKE_GRID_ROWS - rows left (X counts down)
+				stx grid_row
+				lda #SNAKE_GRID_ROWS
+				sec
+				sbc grid_row
+				sta grid_row
+				sty grid_column
+				jsr grass_tile ; empty cell -> A = the grass tile of this cell (keeps X and Y)
+			:
  			STA PPU_VRAM_IO
 
 			; check continue loop
@@ -1947,10 +1991,10 @@ move_tail_down:
 
 
 ;*****************************************************************
-; Apple //Kaat
+; Apple 
 ;*****************************************************************
 .segment "CODE"
-; random: (0-255) in A ; 16-bit Galois Linear-Feedback Shift Register (LFSR
+; random: (0-255) in A ; 16-bit Galois Linear-Feedback Shift Register (LFSR)
 .proc random
 	lda rng_seed
 	ora rng_seed + 1
@@ -1972,11 +2016,35 @@ move_tail_down:
 	rts
 .endproc
 
-; apple on a random empty cell inside the grid
-; never on body piece / on snake head
+; random_grid_position: random cell inside the grid, as sprite pixel position ; used by spawn_apple and grass_sprites_init
+; Output: X = pixel X (column 0-29), A = pixel Y (row 0-25) ; Uses: A, X, Y (random overwrites Y)
+.proc random_grid_position
+random_column:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+	bcs random_column ; so try again with a new number
+	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+	asl
+	asl ; no clc needed: the column is < 32, so only 0 bits were shifted out -> carry is clear
+	adc #SNAKE_GRID_START_X ; skip the left wall
+	tax ; X = pixel X (random keeps X)
+
+random_row:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+	bcs random_row ; so try again with a new number
+	asl ; x8 -> pixel offset of the row
+	asl
+	asl ; (carry is clear, same as the column)
+	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	rts ; A = pixel Y
+.endproc
+
+; apple on a random empty cell inside the grid ; never on body piece / on snake head
 ; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
-; the apple sprite is placed on top of it
-; Uses: temp_pointer, temp_variable, grid_row, grid_column
+; the apple sprite is placed on top of it ; Uses: temp_pointer, temp_variable, grid_row, grid_column
 .proc spawn_apple
 	; set which sprite and which palette the apple uses
 	lda #APPLE_TILE_INDEX
@@ -1985,27 +2053,8 @@ move_tail_down:
 	sta APPLE_SPRITE_ATTRIBUTE ; set attributes
 
 random_column:
-	jsr random
-	and #%00011111 ; 0-31
-	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
-	bcs random_column ; so try again with a new number
-	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
-	asl
-	asl
-	clc
-	adc #SNAKE_GRID_START_X ; skip the left wall
-	sta APPLE_SPRITE_X ; set X
-
-random_row:
-	jsr random
-	and #%00011111 ; 0-31
-	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
-	bcs random_row
-	asl ; x8 -> pixel offset of the row
-	asl
-	asl
-	clc
-	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	jsr random_grid_position ; X = pixel X, A = pixel Y of a random cell
+	stx APPLE_SPRITE_X ; set X
 	sta APPLE_SPRITE_Y ; set Y
 
 	; make sure we didn't spawn on top of the snake head
@@ -2049,8 +2098,7 @@ random_row:
 	rts
 .endproc
 
-; remove_fruit: sets the cell at current_fruit_index back to empty, in snake_grid and on screen
-; Uses: temp_pointer, temp_variable, grid_row, grid_column
+; remove_fruit: sets the cell at current_fruit_index back to empty, in snake_grid and on screen ;Uses: temp_pointer, temp_variable, grid_row, grid_column
 .proc remove_fruit
 	; empty the cell in the snake_grid
 	clc
@@ -2071,8 +2119,11 @@ random_row:
 	sta temp_pointer + 1
 	jsr calculate_grid_ppu_address
 
+	; on screen the empty cell gets its own grass tile back
+	; (calculate_grid_ppu_address just set grid_row and grid_column, that's the input of grass_tile)
+	jsr grass_tile ; A = grass tile of this cell (doesn't change temp_pointer)
+
 	; calling subroutine where our temp_pointer = ppu adress and a = tile index
-	lda #BACKGROUND_EMPTY_INDEX
 	jsr add_nmi_changed_tiles
 	rts
 .endproc
@@ -2136,8 +2187,6 @@ no_overlap:
 no_pickup:
 	rts
 .endproc
-
-
 ;*****************************************************************
 ; End of Apple by Kaat
 ;*****************************************************************
@@ -2222,6 +2271,161 @@ place_cell:
 	lda random_cell_placement_idx
 	jsr add_nmi_changed_tiles
 	rts
+;*****************************************************************
+; Grass decorations
+;*****************************************************************
+.segment "CODE"
+; grass_tile: gives back which background tile an empty cell shows on screen
+; the field is split in blocks of 2 x 2 cells, each block rolls one random number (seeded with its block id):
+;   bits 0-1 -> which of the 4 cells gets the decoration
+;   bits 2-4 -> which tile: 0-4 = $10-$14, 5-7 = no decoration in this block
+; Input:  grid_row, grid_column = grid row and column of the cell
+; Output: A = tile index (BACKGROUND_EMPTY_INDEX / one of the grass decoration tiles)
+.proc grass_tile
+	; save X and Y (random overwrites Y, background_init uses them as loop counters) and the game's seed
+	txa
+	pha
+	tya
+	pha
+	lda rng_seed
+	pha
+	lda rng_seed + 1
+	pha
+
+	; block id = (row / 2) * 16 + column / 2, fits in one byte (max 12 * 16 + 14)
+	lda grid_row
+	and #%11111110 ; (row / 2) * 2
+	asl ; * 8 -> (row / 2) * 16
+	asl
+	asl
+	sta grass_tile_temp
+	lda grid_column
+	lsr ; column / 2
+	ora grass_tile_temp
+
+	; seed = block id eor grass_seed, the number random gives back follows the HIGH byte, so the id goes there
+	eor grass_seed
+	sta rng_seed + 1
+	lda grass_seed + 1
+	sta rng_seed
+
+	; random only uses eor and shifts, so blocks next to each other would look alike (stripes),
+	; adding the low byte into the high byte between 2 runs mixes it up
+	jsr random
+	clc
+	lda rng_seed + 1
+	adc rng_seed
+	sta rng_seed + 1
+	jsr random ; A = the random number of this block
+	sta grass_tile_temp
+
+	; which cell of the block is this: (row & 1) * 2 + (column & 1)
+	lda grid_column
+	lsr ; bit 0 of the column -> carry
+	lda grid_row
+	rol ; bit 0 of the row -> bit 1, carry -> bit 0
+	eor grass_tile_temp
+	and #%00000011 ; 0 if bits 0-1 of the random number point at this cell
+	bne plain_grass
+
+	lda grass_tile_temp
+	lsr ; bits 2-4 -> 0-7
+	lsr
+	and #%00000111
+	cmp #GRASS_TILE_COUNT
+	bcs plain_grass ; 5-7 -> no decoration in this block
+	adc #GRASS_TILE_FIRST ; carry is clear here, 0-4 -> $10-$14
+	bne tile_picked ; always branches, A isn't 0
+plain_grass:
+	lda #BACKGROUND_EMPTY_INDEX
+tile_picked:
+	sta grass_tile_temp
+
+	; put back the game's seed, Y and X (in the opposite order we pushed them)
+	pla
+	sta rng_seed + 1
+	pla
+	sta rng_seed
+	pla
+	tay
+	pla
+	tax
+	lda grass_tile_temp ; A = the picked tile
+	rts
+.endproc
+
+; grass_sprites_init: places the pink flower decoration sprites (sprite tiles $0B-$0F) on random cells
+; random row + column, max GRASS_SPRITE_MAX_PER_ROW sprites on one row, ranmdom by apple
+; called in setup and again by new_grass_layout when the game starts
+; Uses: A, X, Y
+.proc grass_sprites_init
+	lda #0
+	sta grass_sprite_offset ; start with sprite 0 (OAM offset 0)
+
+sprite_loop:
+	; random cell, same as the apple, but never more than GRASS_SPRITE_MAX_PER_ROW sprites on the same row
+	jsr random_grid_position ; X = pixel X, A = pixel Y
+	stx grass_sprite_x
+
+	; check the Y of the already placed sprites in OAM, A keeps the Y we want to use
+	ldy #GRASS_SPRITE_MAX_PER_ROW ; Y = how many sprites may still go on this row
+	ldx grass_sprite_offset ; X = OAM offset of this sprite
+count_row:
+	dex ; - 4 -> OAM offset of the previous sprite
+	dex
+	dex
+	dex
+	bmi row_free ; went below 0 -> checked them all, the row is not full
+	cmp GRASS_SPRITE_OAM, x
+	bne count_row ; other row, skip it
+	dey ; same row, 1 less place left
+	bne count_row ; still room, check the rest
+	beq sprite_loop ; (always branches) row is full, pick another cell
+row_free:
+
+	; fill in the sprite in OAM
+	ldx grass_sprite_offset
+	sta GRASS_SPRITE_OAM, x ; set Y
+	lda grass_sprite_x
+	sta GRASS_SPRITE_OAM + 3, x ; set X
+	lda #GRASS_SPRITE_ATTRIBUTES
+	sta GRASS_SPRITE_OAM + 2, x ; set attributes (palette sp2)
+
+	; random tile out of the 5 decorations
+random_tile:
+	jsr random ; (keeps X)
+	and #%00000111 ; 0-7
+	cmp #GRASS_SPRITE_TILE_COUNT ; carry is set if >= 5
+	bcs random_tile ; so try again, no clc needed: the carry is clear when we get past this
+	adc #GRASS_SPRITE_FIRST_TILE ; 0-4 -> $0B-$0F
+	sta GRASS_SPRITE_OAM + 1, x ; set which index of sprite we are using
+
+	; next sprite: offset + 4
+	txa ; (random keeps X, X is still the offset)
+	adc #4 ; carry is still clear from the adc above
+	sta grass_sprite_offset
+	cmp #GRASS_SPRITE_COUNT * 4 ; all placed?
+	bne sprite_loop
+	rts
+.endproc
+
+
+; random ran every frame on the start screen, so how long the player waited decides the layout
+.proc new_grass_layout
+	; take the grass seed from the apple randomizer
+	jsr random
+	sta grass_seed
+	jsr random
+	sta grass_seed + 1
+
+	jsr ppu_off ; writing the whole field needs rendering off (screen is black for a moment)
+	jsr background_init ; redraw the field with the new grass_seed
+	jmp grass_sprites_init ; new places for the pink sprites, its rts returns for us
+	; rendering comes back on at the next NMI update
+.endproc
+;*****************************************************************
+; Grass decorations by Kaat
+;*****************************************************************
 
 
 
@@ -2688,13 +2892,14 @@ set_restart:
 
 .segment "RODATA"
 default_palette:
-.byte $0F,$15,$26,$37 ; bg0 purple/pink
-.byte $0F,$09,$19,$29 ; bg1 green
+.byte $0F,$09,$19,$28 ; bg0 dark green, green, yellow, 
+.byte $0F,$15,$26,$37 ; bg1 purplepink, pink, off-white -> the score rows
 .byte $0F,$01,$11,$21 ; bg2 blue
 .byte $0F,$00,$10,$30 ; bg3 greyscale
-.byte $0F,$18,$28,$38 ; sp0 yellow
-.byte $0F,$14,$24,$34 ; sp1 purple
-.byte $0F,$1B,$2B,$3B ; sp2 teal
+
+.byte $0F,$0A,$1A,$29 ; sp0 green 
+.byte $0F,$06,$19,$16 ; sp1 Red 
+.byte $0F,$15,$26,$37 ; sp2 purplepink, pink, off-white -> the pink grass decoration sprites (same colours as bg1)
 .byte $0F,$12,$22,$32 ; sp3 marine
 
 ; lookup table for grid rows -> faster computing
