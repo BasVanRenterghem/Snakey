@@ -130,6 +130,10 @@ GAMEMODE_WALL				= 1
 ; GAMEMODE_TELEPORTATION	= 2
 ; GAMEMODE_MULTIPLAYER		= 3
 
+GAMEMODE_LABEL_COL			= 9
+GAMEMODE_LABEL_ROW			= 3
+GAMEMODE_AMOUNT				= 2 ; the total amount of gamemodes available. used to switch modes in the start screen
+
 ;*****************************************************************
 ; Define NES cartridge Header
 ;*****************************************************************
@@ -536,6 +540,7 @@ cont_render:
 	sta PPU_VRAM_ADDRESS
 	stx PPU_VRAM_ADDRESS
 
+
 	ldx #0 ; transfer the 32 bytes to VRAM
 loop:
 	lda palette, x
@@ -543,6 +548,12 @@ loop:
 	inx
 	cpx #32
 	bcc loop
+
+	lda gamestate
+	cmp #STATE_START
+		bne :+
+	jsr update_gamemode_label
+	: ;skips the update call	
 
 	; restore PPU_CONTROL after palette upload
 	lda #%10001000
@@ -2412,22 +2423,73 @@ dead:
 		bne loop_row ;continues the loop until y is 0
 
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
-	draw_snake_label:
 
-		lda #$53 ; sprite for S
-			sta PPU_VRAM_IO ; draws S
+	lda #$53 ; sprite for S
+		sta PPU_VRAM_IO ; draws S
 
-		lda #$4E ; sprite for N
-			sta PPU_VRAM_IO ; draws N
+	lda #$4E ; sprite for N
+		sta PPU_VRAM_IO ; draws N
 
-		lda #$41 ; sprite for A
-			sta PPU_VRAM_IO ; draws A
+	lda #$41 ; sprite for A
+		sta PPU_VRAM_IO ; draws A
 			
-		lda #$4B ; sprite for K
-			sta PPU_VRAM_IO ; draws K
+	lda #$4B ; sprite for K
+		sta PPU_VRAM_IO ; draws K
 
-		lda #$45 ; sprite for E
-			sta PPU_VRAM_IO ; draws E
+	lda #$45 ; sprite for E
+		sta PPU_VRAM_IO ; draws E
+
+
+	;Draws the GameModelabel
+	lda PPU_STATUS ; reset address latch
+  	lda #$29 ; set PPU address to $2900 (middle)
+  	sta PPU_VRAM_ADDRESS
+	
+	lda #GAMEMODE_LABEL_COL ;start writting from the GAMEMODE_LABEL_COLUMN
+	ldy #GAMEMODE_LABEL_ROW ;start writting from the GAMEMODE_LABEL_ROW
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row2:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row2 ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+
+	lda #$47 ; sprite for G
+		sta PPU_VRAM_IO ; draws G
+
+	lda #$41 ; sprite for A
+		sta PPU_VRAM_IO ; draws A
+
+	lda #$4D ; sprite for M
+		sta PPU_VRAM_IO ; draws M
+
+	lda #$45 ; sprite for E
+		sta PPU_VRAM_IO ; draws E
+
+	lda #$4D ; sprite for M
+		sta PPU_VRAM_IO ; draws M
+
+	lda #$4F ; sprite for O
+		sta PPU_VRAM_IO ; draws O
+
+	lda #$44 ; sprite for D
+		sta PPU_VRAM_IO ; draws D
+
+	lda #$45 ; sprite for E
+		sta PPU_VRAM_IO ; draws E	
+
+	lda #$3A ; sprite for :
+		sta PPU_VRAM_IO ; draws :
+
+	lda #$00 ; sprite for blank space
+		sta PPU_VRAM_IO ; draws blank space
+
+	;sets the current gamemode number, depending on the current gamemode
+	jsr update_gamemode_label
+
+
 
 	;TODO fill the entire screen with tiles
 	; Empty attribute table
@@ -2439,6 +2501,33 @@ dead:
         bne attribute_loop
 	rts
 	
+	rts
+.endproc
+
+.segment "CODE"
+.proc update_gamemode_label
+
+	;Sets the write location for the gamemode label number
+	lda PPU_STATUS ; reset address latch
+  	lda #$29 ; set PPU address to $2900 (middle)
+  	sta PPU_VRAM_ADDRESS
+	
+	lda #GAMEMODE_LABEL_COL ;start writting from the GAMEMODE_LABEL_COLUMN
+	ldy #GAMEMODE_LABEL_ROW ;start writting from the GAMEMODE_LABEL_ROW
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row2:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row2 ;continues the loop until y is 0
+
+	adc #10 ;skips 10 positions to be at the right pos (the skipped positions are the "gamemode:_" sprites)
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+
+	lda #$30 ; loads in the sprite for "0"
+	adc gamemode ;adds the current gamemode ontop of that which sets the current sprite = the gamemode index
+		sta PPU_VRAM_IO ; draws the current gamemode index
+
 	rts
 .endproc
 
@@ -2526,6 +2615,12 @@ handle_start_screen_input:
 	lda gamepad
 	cmp #PAD_START ;checks if the start button is pressed
 	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
+
+	;handles the current gamemode selection. Press left to decrease and right to increase
+	cmp #PAD_L
+	beq decrease_gamemode
+	cmp #PAD_R
+	beq increase_gamemode
 	rts
 
 handle_playing_screen_input:
@@ -2546,6 +2641,27 @@ handle_dead_screen_input:
 	cmp #PAD_SELECT
 	beq set_restart
 	rts
+
+decrease_gamemode:
+	lda gamemode ; loads in the gamemode
+	cmp #0 ; compares the gamemode to 0 since 0 is the lower limit
+		bne :+ ;jumps to the next unnamed label if not 0
+	rts
+
+	:
+	dec gamemode ;decreases the gamemode
+	rts
+
+increase_gamemode:
+	lda gamemode
+	cmp #GAMEMODE_AMOUNT - 1
+		bne :+
+	rts
+
+	:
+	inc gamemode
+	rts
+
 
 switch_to_game:
 	lda #STATE_PLAYING
