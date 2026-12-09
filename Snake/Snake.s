@@ -2814,14 +2814,19 @@ handle_dead_screen_input:
 	rts
 
 switch_to_game:
+	lda gamestate
+	cmp #STATE_START
+	bne :+
+		lda gamemode
+		cmp #GAMEMODE_TELEPORTATION
+		bne :+
+			jsr create_teleport_point
+	:
+
+
 	lda #STATE_PLAYING
 	sta gamestate ;stores the game screen state into the current screen state variable
 
-	lda gamemode
-	cmp #GAMEMODE_TELEPORTATION
-	bne :+
-		jsr create_teleport_point
-	:
 	rts
 
 switch_to_pause:
