@@ -455,8 +455,6 @@ paletteloop:
 	stx current_tail_index
 	sty current_tail_index + 1
  	
-	jsr spawn_apple ;spawn in apple before game starts
-	jsr grass_sprites_init ; place the pink flower decoration sprites
  	; get the screen to render
  	jsr ppu_wait_update
 
@@ -716,6 +714,9 @@ irq:
     cmp #1
     beq restart
 
+	; update apple
+	jsr update_apple 
+
 	; read the gamepad
  	jsr gamepad_poll
 
@@ -744,8 +745,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 	; Check the control inputs
 	jsr control_check
 	
-	; update apple
-	jsr update_apple 
 
 	; Handle the snake movement
 	jsr movement
@@ -788,6 +787,7 @@ start_state_handler:
 	cmp #STATE_PLAYING
 	bne :+ ; still on the start screen
 		jsr new_grass_layout ; START was pressed -> new random grass for this game
+		jsr spawn_apple
 	:
 	jmp end_of_mainloop
 
@@ -2190,97 +2190,16 @@ no_pickup:
 ;*****************************************************************
 ; End of Apple by Kaat
 ;*****************************************************************
-
-;*****************************************************************
-; Code for spawning a cell in a random position -> heavily inspired by Kaat's apple spawning
-; requires:
-;	A -> cell to spawn
-; returns:
-;	random_cell_placement_idx	-> the placed cell
-;	random_cell_index			-> position where the cell is placed
-;	random_cell_x 				-> x position of the cell
-;	random_cell_y 				-> y position of the cell
-;*****************************************************************
-.segment "CODE"
-.proc cell_spawn_random_pos
-
-store_variables:
-	sta random_cell_placement_idx
-
-random_cell_column:
-	jsr random
-	and #%00011111 ; 0-31
-	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
-	bcs random_cell_column ; so try again with a new number
-	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
-	asl
-	asl
-	clc
-	adc #SNAKE_GRID_START_X ; skip the left wall
-	sta random_cell_x ; set X
-
-random_cell_row:
-	jsr random
-	and #%00011111 ; 0-31
-	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
-	bcs random_cell_row
-	asl ; x8 -> pixel offset of the row
-	asl
-	asl
-	clc
-	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
-	sta random_cell_y ; set Y
-
-	; make sure we didn't spawn on top of the snake head
-	jsr random_cell_overlap_check
-	bcs random_cell_column ; carry set -> it overlaps, so pick a new location
-
-place_cell:
-	; calculate the grid index of the apple and remember it
-	ldx random_cell_x
-	ldy random_cell_y
-	jsr calculate_grid_index ; X = index low byte, Y = index high byte
-	stx random_cell_index
-	sty random_cell_index + 1
-
-	; make sure the cell in snake_grid is empty (no body piece)
-	clc
-	lda #<snake_grid ; temp_pointer = snake_grid + index
-	adc random_cell_index
-	sta temp_pointer
-	lda #>snake_grid
-	adc random_cell_index + 1
-	sta temp_pointer + 1
-	ldy #0 ; indirect address needs an offset even if 0
-	lda (temp_pointer), y
-	cmp #BACKGROUND_EMPTY_INDEX
-	bne random_cell_column ; cell is taken, pick a new location
-
-	; spawn the fruit into the snake_grid
-	lda random_cell_placement_idx
-	sta (temp_pointer), y
-
-	; calculating the PPU address setting temp_pointer to fruit_index
-	lda random_cell_index
-	sta temp_pointer
-	lda random_cell_index + 1
-	sta temp_pointer + 1
-	jsr calculate_grid_ppu_address
-
-	; calling subroutine where our temp_pointer = ppu adress and a = tile index
-	lda random_cell_placement_idx
-	jsr add_nmi_changed_tiles
-	rts
 ;*****************************************************************
 ; Grass decorations
 ;*****************************************************************
-.segment "CODE"
 ; grass_tile: gives back which background tile an empty cell shows on screen
 ; the field is split in blocks of 2 x 2 cells, each block rolls one random number (seeded with its block id):
 ;   bits 0-1 -> which of the 4 cells gets the decoration
 ;   bits 2-4 -> which tile: 0-4 = $10-$14, 5-7 = no decoration in this block
 ; Input:  grid_row, grid_column = grid row and column of the cell
 ; Output: A = tile index (BACKGROUND_EMPTY_INDEX / one of the grass decoration tiles)
+.segment "CODE"
 .proc grass_tile
 	; save X and Y (random overwrites Y, background_init uses them as loop counters) and the game's seed
 	txa
@@ -2426,6 +2345,87 @@ random_tile:
 ;*****************************************************************
 ; Grass decorations by Kaat
 ;*****************************************************************
+
+;*****************************************************************
+; Code for spawning a cell in a random position -> heavily inspired by Kaat's apple spawning
+; requires:
+;	A -> cell to spawn
+; returns:
+;	random_cell_placement_idx	-> the placed cell
+;	random_cell_index			-> position where the cell is placed
+;	random_cell_x 				-> x position of the cell
+;	random_cell_y 				-> y position of the cell
+;*****************************************************************
+.segment "CODE"
+.proc cell_spawn_random_pos
+
+store_variables:
+	sta random_cell_placement_idx
+
+random_cell_column:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+	bcs random_cell_column ; so try again with a new number
+	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_X ; skip the left wall
+	sta random_cell_x ; set X
+
+random_cell_row:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+	bcs random_cell_row
+	asl ; x8 -> pixel offset of the row
+	asl
+	asl
+	clc
+	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	sta random_cell_y ; set Y
+
+	; make sure we didn't spawn on top of the snake head
+	jsr random_cell_overlap_check
+	bcs random_cell_column ; carry set -> it overlaps, so pick a new location
+
+place_cell:
+	; calculate the grid index of the apple and remember it
+	ldx random_cell_x
+	ldy random_cell_y
+	jsr calculate_grid_index ; X = index low byte, Y = index high byte
+	stx random_cell_index
+	sty random_cell_index + 1
+
+	; make sure the cell in snake_grid is empty (no body piece)
+	clc
+	lda #<snake_grid ; temp_pointer = snake_grid + index
+	adc random_cell_index
+	sta temp_pointer
+	lda #>snake_grid
+	adc random_cell_index + 1
+	sta temp_pointer + 1
+	ldy #0 ; indirect address needs an offset even if 0
+	lda (temp_pointer), y
+	cmp #BACKGROUND_EMPTY_INDEX
+	bne random_cell_column ; cell is taken, pick a new location
+
+	; spawn the fruit into the snake_grid
+	lda random_cell_placement_idx
+	sta (temp_pointer), y
+
+	; calculating the PPU address setting temp_pointer to fruit_index
+	lda random_cell_index
+	sta temp_pointer
+	lda random_cell_index + 1
+	sta temp_pointer + 1
+	jsr calculate_grid_ppu_address
+
+	; calling subroutine where our temp_pointer = ppu adress and a = tile index
+	lda random_cell_placement_idx
+	jsr add_nmi_changed_tiles
+	rts
 
 
 
