@@ -3285,6 +3285,11 @@ switch_to_game:
 	bne :+
 		jsr create_teleport_point
 	:
+
+
+	lda #STATE_PLAYING
+	sta gamestate ;stores the game screen state into the current screen state variable
+
 	rts
 
 switch_to_pause:
