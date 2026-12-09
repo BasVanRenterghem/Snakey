@@ -89,7 +89,7 @@ BACKGROUND_BODY_FAT_FIRST = 10
 BACKGROUND_HEAD_TILE	= 16
 BACKGROUND_TAIL_TILE	= 17
 ; Grass decoration tiles, only used for drawing: snake_grid keeps BACKGROUND_EMPTY_INDEX for empty cells ; picked in grass_tile
-GRASS_TILE_FIRST = $10 ; decoration tiles $10-$14 (CHR $0100-$0140)
+GRASS_TILE_FIRST = $60 ; decoration tiles $10-$14 (CHR $0100-$0140)
 GRASS_TILE_COUNT = 5
 
 ; Pink flowers decorations r sprites (sprite tiles $0B-$0F, CHR $10B0-$10F0)
