@@ -152,6 +152,15 @@ GAMEMODE_LABEL_COL			= 9
 GAMEMODE_LABEL_ROW			= 3
 GAMEMODE_AMOUNT				= 2 ; the total amount of gamemodes available. used to switch modes in the start screen
 
+; SFX Track Numbers
+SFX_SNAKE_SPAWN = 0
+SFX_SNAKE_TP = 1
+SFX_EAT_APPLE_SOUND = 2
+SFX_WALL_SPAWN = 3
+SFX_SNAKE_SAD = 4
+SFX_SNAKE_HAPPY = 5
+SFX_SNAKE_SELECT = 6
+
 ;*****************************************************************
 ; Define NES cartridge Header
 ;*****************************************************************
@@ -269,12 +278,15 @@ snake_grid: .res SNAKE_GRID_ROWS * SNAKE_GRID_COLUMNS ; 780 cells, 30 (-2 walls)
 .segment "CODE"
 ; set that we will configure instead of famistudio engine
 FAMISTUDIO_CFG_EXTERNAL = 1 
+; support PAL, don't support NTSC
+FAMISTUDIO_CFG_PAL_SUPPORT = 1
+FAMISTUDIO_CFG_NTSC_SUPPORT = 0
 ; enable sfx
 FAMISTUDIO_CFG_SFX_SUPPORT = 1
 FAMISTUDIO_CFG_SFX_STREAMS = 2
 ; TODO required features for "music.s", dependant on songtable
-FAMISTUDIO_USE_SLIDE_NOTES = 1
-FAMISTUDIO_USE_ARPEGGIO = 1
+; FAMISTUDIO_USE_SLIDE_NOTES = 1
+; FAMISTUDIO_USE_ARPEGGIO = 1
 
 ;defines famistudios zeropage, ram and program
 .define FAMISTUDIO_CA65_ZP_SEGMENT   ZEROPAGE
@@ -786,6 +798,10 @@ start_state_handler:
 	lda gamestate
 	cmp #STATE_PLAYING
 	bne :+ ; still on the start screen
+		lda #SFX_SNAKE_SPAWN ; play sfx spanwing in snake
+		sta sfx_track
+		jsr play_sfx
+
 		jsr new_grass_layout ; START was pressed -> new random grass for this game
 		jsr spawn_apple
 	:
@@ -2177,8 +2193,14 @@ no_overlap:
 		sta can_spawn_fat
 
 		; play SFX as we ate the apple
-		lda #0 ; using track 0
-		sta sfx_track
+		ldx #SFX_EAT_APPLE_SOUND ; default
+		jsr random
+		and #%00000001
+		beq :+
+			ldx #SFX_SNAKE_HAPPY ; potential other sound
+		:
+		
+		stx sfx_track
 		jsr play_sfx
 
 		jsr add_score ; picked up an apple -> add to score
@@ -2467,6 +2489,10 @@ no_overlap:
 ;*****************************************************************
 .segment "CODE"
 .proc spawn_wall
+	lda #SFX_WALL_SPAWN ; play sfx spawning a wall
+	sta sfx_track
+	jsr play_sfx
+
 	lda #BACKGROUND_WALL_INDEX
 	jsr cell_spawn_random_pos
 	rts
@@ -2520,6 +2546,13 @@ check_cell: ; we then check and see what the current cell is
 
 dead:
 	; the snake is dead if we reach this part
+	
+	jsr stop_bgm ; stop bgm
+
+	lda #SFX_SNAKE_SAD ;play sfx for dying
+	sta sfx_track
+	jsr play_sfx
+
 	lda #STATE_DEAD
 	sta gamestate
 	rts
@@ -2537,7 +2570,7 @@ dead:
 	txa
 	pha
 
-	lda #2 ; TODO load track nr into a 
+	lda #0 ; TODO load track nr into a 
 	jsr famistudio_music_play ; jump subroutine to famistudio <- engine we included
 
 	; restoring x and y to the state when they entered this function
