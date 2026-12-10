@@ -152,6 +152,11 @@ GAMEMODE_LABEL_COL			= 9
 GAMEMODE_LABEL_ROW			= 3
 GAMEMODE_AMOUNT				= 2 ; the total amount of gamemodes available. used to switch modes in the start screen
 
+START_LABEL_COL				= 12
+START_LABEL_ROW				= 6
+
+BLACK_TILE_IDX				= 31 ; used as a black color for the start screen
+
 ; SFX Track Numbers
 SFX_SNAKE_SPAWN = 0
 SFX_SNAKE_TP = 1
@@ -255,6 +260,10 @@ sfx_current_channel:		.res 1 ; current channel for sfx, updates between 0 and 1
 
 restart_variable: 			.res 1 ; if set to 1: restart at next main loop cycle.
 scroll_offset_y:			.res 1 ; set the y scroll offset
+pause_screen_draw_latch:	.res 1 ; used to draw the pause screen once after the game started
+select_button_latch:		.res 1 ; used to only take one input to pause the game. 0 means not buffered, 1 buffered in pause screen, 2 buffered in playing screen
+start_button_latch:			.res 1 ; used to only take one input while starting the game. by default set to 1 and kept as long as the start button is held down
+
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
 ;*****************************************************************
@@ -466,7 +475,9 @@ paletteloop:
 	jsr calculate_grid_index
 	stx current_tail_index
 	sty current_tail_index + 1
+
  	
+	jsr spawn_apple ;spawn in apple before game starts
  	; get the screen to render
  	jsr ppu_wait_update
 
@@ -528,6 +539,9 @@ snake_initialisation: ;initializations of the snake variables
 	lda #GAMEMODE_BASE
 	sta gamemode
 
+	lda #1
+	sta start_button_latch
+
 	;ready for mainloop
 	jmp main
  .endproc
@@ -587,7 +601,22 @@ loop:
 	cmp #STATE_START
 		bne :+
 	jsr update_gamemode_label
-	: ;skips the update call	
+	: ;skips the update call
+
+	;Checks if the current gamestate is start or pause and hides all sprites if so
+	lda gamestate
+	cmp #STATE_START
+	bne :+
+	cmp #STATE_PAUSED
+	bne :+
+	jsr hide_all_sprites
+	:
+
+	lda pause_screen_draw_latch
+	cmp #1
+	bne :+
+	jsr draw_pause_screen
+	:
 
 	; restore PPU_CONTROL after palette upload
 	lda #%10001000
@@ -781,13 +810,11 @@ playing_state_handler: ; the gamestate of the main gameloop
 	jmp end_of_mainloop
 
 dead_state_handler:
-	;NOT CURRENTLY WORKING -> Bug with the scroll not being drawn properly
-    ;jsr draw_death_screen ;draws the death screen
-    ;jsr scroll_to_secondary_namespace ;scroll to the death screen
     jsr check_screen_input ;checks for the reset button to be pressed 
 	jmp end_of_mainloop
 
 pause_state_handler:
+	jsr scroll_to_secondary_namespace ;Scrolls to the pause menu
 	jsr check_screen_input
 	jmp end_of_mainloop
 
@@ -2649,9 +2676,30 @@ dead:
 	lda PPU_STATUS ; reset address latch
   	lda #$28 ; set PPU address to $2800 (top left)
   	sta PPU_VRAM_ADDRESS
+	lda #0
+	sta PPU_VRAM_ADDRESS
+
+; Fills the entire screen with empty tiles
+	ldx #32 ; the number of tiles per column
+	ldy #30 ; the number of rows
 	
-	lda #13 ;start writting from the 13th column
-	ldy #6 ;start writting from the 6th row
+fill_row:
+fill_column:
+	lda #BLACK_TILE_IDX
+	sta PPU_VRAM_IO
+	dex
+	bne fill_column
+	ldx #32
+	dey
+	bne fill_row
+
+
+	lda PPU_STATUS ; reset address latch
+  	lda #$28 ; set PPU address to $2800 (top left)
+  	sta PPU_VRAM_ADDRESS
+
+	lda #START_LABEL_COL ;start writting from the 13th column
+	ldy #START_LABEL_ROW ;start writting from the 6th row
 
 	;Loops y times and increases the address by 32 to move to the next row
 	loop_row:
@@ -2661,19 +2709,19 @@ dead:
 
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
 
-	lda #$53 ; sprite for S
+	lda #'S' ; sprite for S
 		sta PPU_VRAM_IO ; draws S
 
-	lda #$4E ; sprite for N
+	lda #'N' ; sprite for N
 		sta PPU_VRAM_IO ; draws N
 
-	lda #$41 ; sprite for A
+	lda #'A' ; sprite for A
 		sta PPU_VRAM_IO ; draws A
 			
-	lda #$4B ; sprite for K
+	lda #'K' ; sprite for K
 		sta PPU_VRAM_IO ; draws K
 
-	lda #$45 ; sprite for E
+	lda #'E' ; sprite for E
 		sta PPU_VRAM_IO ; draws E
 
 
@@ -2693,51 +2741,59 @@ dead:
 
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
 
-	lda #$47 ; sprite for G
+	lda #'G' ; sprite for G
 		sta PPU_VRAM_IO ; draws G
 
-	lda #$41 ; sprite for A
+	lda #'A' ; sprite for A
 		sta PPU_VRAM_IO ; draws A
 
-	lda #$4D ; sprite for M
+	lda #'M' ; sprite for M
 		sta PPU_VRAM_IO ; draws M
 
-	lda #$45 ; sprite for E
+	lda #'E' ; sprite for E
 		sta PPU_VRAM_IO ; draws E
 
-	lda #$4D ; sprite for M
+	lda #'M' ; sprite for M
 		sta PPU_VRAM_IO ; draws M
 
-	lda #$4F ; sprite for O
+	lda #'O' ; sprite for O
 		sta PPU_VRAM_IO ; draws O
 
-	lda #$44 ; sprite for D
+	lda #'D' ; sprite for D
 		sta PPU_VRAM_IO ; draws D
 
-	lda #$45 ; sprite for E
+	lda #'E' ; sprite for E
 		sta PPU_VRAM_IO ; draws E	
 
-	lda #$3A ; sprite for :
+	lda #':' ; sprite for :
 		sta PPU_VRAM_IO ; draws :
 
-	lda #$00 ; sprite for blank space
+	lda #BLACK_TILE_IDX ; sprite for blank space
 		sta PPU_VRAM_IO ; draws blank space
 
 	;sets the current gamemode number, depending on the current gamemode
 	jsr update_gamemode_label
+	jsr hide_all_sprites
 
-
-
-	;TODO fill the entire screen with tiles
-	; Empty attribute table
-	lda #0
-    ldx #64
-    attribute_loop:
-        sta PPU_VRAM_IO
-        dex
-        bne attribute_loop
 	rts
-	
+.endproc
+
+.segment "CODE"
+.proc hide_all_sprites
+	;Bit 5 of the sprite attributes "hides" them behind the background
+
+	lda SNAKE_HEAD_SPRITE_ATTRIBUTE ; Makes sure to keep the initial attributes
+ 	ora #%00100000 ; hide this sprite behind the background
+ 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
+
+	lda SNAKE_TAIL_SPRITE_ATTRIBUTE ; Makes sure to keep the initial attributes
+	ora #%00100000 ; hide this sprite behind the background
+ 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set attributes
+
+	lda APPLE_SPRITE_ATTRIBUTE ; Makes sure to keep the initial attributes
+	ora #%00100000 ; hide this sprite behind the background
+ 	sta APPLE_SPRITE_ATTRIBUTE ; set attributes
+
 	rts
 .endproc
 
@@ -2761,54 +2817,71 @@ dead:
 	adc #10 ;skips 10 positions to be at the right pos (the skipped positions are the "gamemode:_" sprites)
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
 
-	lda #$30 ; loads in the sprite for "0"
-	adc gamemode ;adds the current gamemode ontop of that which sets the current sprite = the gamemode index
-		sta PPU_VRAM_IO ; draws the current gamemode index
+	lda #'0' ; loads in the sprite for "0"
+	adc gamemode ;adds the current gamemode ontop of that which sets the current sprite = the gamemode index	
+	sta PPU_VRAM_IO ; draws the current gamemode index
 
 	rts
 .endproc
 
 .segment "CODE"
-.proc draw_death_screen
+.proc draw_pause_screen
 	lda PPU_STATUS ; reset address latch
   	lda #$28 ; set PPU address to $2800 (top left)
   	sta PPU_VRAM_ADDRESS
 
-	lda #12 ;start writting from the 12th column
-	ldy #6 ;start writting from the 6th row
+	lda #START_LABEL_COL - 1
+	ldy #START_LABEL_ROW
+
+	;Loops y times and increases the address by 32 to move to the next row
+	loop_row_pause_screen:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne loop_row_pause_screen ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
+
+	lda #'P' ;loads sprite for p
+		sta PPU_VRAM_IO
+
+	lda #'A' ;loads sprite for a
+		sta PPU_VRAM_IO
+
+	lda #'U' ;loads sprite for u
+		sta PPU_VRAM_IO
+
+	lda #'S' ;loads sprite for s
+		sta PPU_VRAM_IO
+
+	lda #'E' ;loads sprite for e
+		sta PPU_VRAM_IO
+
+	;Clean up the "Gamemode: " tag 
+
+	lda PPU_STATUS ; reset address latch
+  	lda #$29 ; set PPU address to $2900 (middle)
+  	sta PPU_VRAM_ADDRESS
+
+	lda #GAMEMODE_LABEL_COL ;start writting from the GAMEMODE_LABEL_COLUMN
+	ldy #GAMEMODE_LABEL_ROW ;start writting from the GAMEMODE_LABEL_ROW
 
 	;Loops y times and increases the address by 32 to move to the next row
 	loop_row:
 		adc #32 ;Moves the address to the next row
 		dey ;decrements y
 		bne loop_row ;continues the loop until y is 0
+	
+	sta PPU_VRAM_ADDRESS
+	;has to cleanup 12 tiles in total (g,a,m,e,m,o,d,e,:,_,0,0)
+	ldx #12
+	lda #BLACK_TILE_IDX
+	cleanup_loop:
+		sta PPU_VRAM_IO
+		dex
+		bne cleanup_loop
 
-	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
-	draw_death_label:
-
-		lda #$59 ; sprite for Y
-			sta PPU_VRAM_IO ; draws Y
-
-		lda #$4F ; sprite for O
-			sta PPU_VRAM_IO ; draws O
-
-		lda #$55 ; sprite for U
-			sta PPU_VRAM_IO ; draws U
-
-		lda #$00 ; sprite for empty space
-		sta PPU_VRAM_IO ; draws space
-			
-		lda #$44 ; sprite for D
-			sta PPU_VRAM_IO ; draws D
-
-		lda #$49 ; sprite for I
-			sta PPU_VRAM_IO ; draws I
-
-		lda #$45 ; sprite for E
-			sta PPU_VRAM_IO ; draws E
-
-		lda #$44 ; sprite for D
-			sta PPU_VRAM_IO ; draws D
+	lda #0
+	sta pause_screen_draw_latch ;ensures that the pause screen gets drawn only once
 	rts
 .endproc
 
@@ -2851,9 +2924,21 @@ dead:
 handle_start_screen_input:
 	lda gamepad
 	cmp #PAD_START ;checks if the start button is pressed
-	beq switch_to_game ;branches if the start button is pressed to switch to the game screen
+	bne :+ 
+		lda start_button_latch
+		cmp #1
+		beq :++ ;if the start button latch is still held down, skip switching to the game
+			lda #1
+			sta pause_screen_draw_latch ;draws the pause screen on the next nmi cycle
+			jsr switch_to_game ;branches if the start button is pressed to switch to the game screen
+	:
+	lda #0
+	sta start_button_latch ;start button not held down
+
+	:
 
 	;handles the current gamemode selection. Press left to decrease and right to increase
+	lda gamepad
 	cmp #PAD_L
 	beq decrease_gamemode
 	cmp #PAD_R
@@ -2864,14 +2949,23 @@ handle_playing_screen_input:
 	lda gamepad
 	cmp #PAD_SELECT ;checks if the select button is pressed
 	beq switch_to_pause ;branches if the select button is pressed to switch to the pause screen
+	lda #0
+	sta select_button_latch
+ ;	not buffered
 	rts
 
 handle_pause_screen_input:
 	lda gamepad
 	cmp #PAD_SELECT ;checks if the select button is pressed
 	beq switch_to_game;branches if the select button is pressed to switch to the game screen
+	lda #0
+	sta select_button_latch
+ ;	reset the screen buffer latch if the select button is not held down anymore
+
+	lda gamepad
 	cmp #PAD_START ;checks if the start button is pressed
 	beq set_restart ;branches if the start button is pressed to restart the game
+	rts
 
 handle_dead_screen_input:
 	lda gamepad
@@ -2901,14 +2995,30 @@ increase_gamemode:
 
 
 switch_to_game:
-	lda #STATE_PLAYING
-	sta gamestate ;stores the game screen state into the current screen state variable
+	lda select_button_latch
+
+		cmp #1
+	beq :+ ;Branches if the screen buffer latch is = 1, so when
+		lda #STATE_PLAYING
+		sta gamestate ;stores the game screen state into the current screen state variable
+		lda #2
+		sta select_button_latch
+	 ;	pause screen buffered in main loop
+	:
 	rts
 
 switch_to_pause:
-	jsr scroll_to_secondary_namespace
-	lda #STATE_PAUSED
-	sta gamestate
+	lda select_button_latch
+
+		cmp #2
+	beq :+
+		jsr scroll_to_secondary_namespace
+		lda #STATE_PAUSED
+		sta gamestate
+		lda #1
+		sta select_button_latch
+	
+		:
 	rts
 
 set_restart:
