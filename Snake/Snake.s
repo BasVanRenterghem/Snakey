@@ -239,9 +239,9 @@ random_cell_index:			.res 2 ; used for holding the random cell index
 random_cell_placement_idx:	.res 1 ; used for holding the cell to place on the grid
 
 ; Special gamemode variables
-teleport_endpoint_index:	.res 2 ; used to get the new index to teleport towards
+teleport_endpoint_pos:	.res 2 ; used to get the new index to teleport towards
 can_spawn_teleport_exit:	.res 1 ; used to check if the head_spawn_body_piece should spawn exit or entry
-next_teleport_index:		.res 10; can hold up to 5 positions
+next_teleport_pos:		.res 16; can hold up to 5 positions
 
 
 
@@ -663,7 +663,7 @@ loop:
 	lda gamestate
 	cmp #STATE_DEAD
 	bne :+
-		ldx #%00011111
+		; ldx #%00011111
 	:
 	stx PPU_MASK
 
@@ -812,7 +812,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 
 	; Handle the snake movement
 	jsr movement
-
 	
 	;if the tail can move, we allow movement. 
 	lda can_tail_move
@@ -821,8 +820,12 @@ playing_state_handler: ; the gamestate of the main gameloop
 		jsr tail_movement
 	:
 
+
 	; Handle the head position on the grid
 	jsr head_check_grid_position
+	
+	; update apple
+	jsr update_apple
 	
 	; after a single pixel movement, we will check if we have died or not
 	jsr check_death
@@ -1408,7 +1411,7 @@ init_row:
 ;*****************************************************************
 .segment "CODE"
 .proc calculate_sprite_position
-    ldx #0
+    ldy #0
 
 divide_loop_for_pos:
 
@@ -1417,42 +1420,39 @@ divide_loop_for_pos:
     bne subtract_columns
 
     lda temp_index
-    cmp #SNAKE_GRID_COLUMNS
+    cmp #SNAKE_GRID_ROWS
     bcc divide_done_for_pos
 
 subtract_columns:
 
-    sec
     lda temp_index
-    sbc #SNAKE_GRID_COLUMNS
+    sec
+    sbc #SNAKE_GRID_ROWS
     sta temp_index
 
     lda temp_index + 1
     sbc #0
     sta temp_index + 1
 
-    inx
+    iny
     jmp divide_loop_for_pos
 
 divide_done_for_pos:
 
-    stx temp_x
+    sty temp_y
     lda temp_index
-    sta temp_y
-	clc
-	adc #1
+	asl
+    asl
+    asl
+    sta temp_x
+
+    lda temp_y
     asl
     asl
     asl
 	clc
 	adc #%111
     sta temp_y
-
-    lda temp_x
-    asl
-    asl
-    asl
-    sta temp_x
 
     rts
 .endproc
@@ -2719,65 +2719,57 @@ no_overlap:
 	lda #BACKGROUND_TELEPORT_POINT
 	jsr cell_spawn_random_pos
 
-	lda random_cell_index
-	sta teleport_endpoint_index
-	lda random_cell_index + 1
-	sta teleport_endpoint_index + 1
+	lda random_cell_x
+	sta teleport_endpoint_pos
+	lda random_cell_y
+	sta teleport_endpoint_pos + 1
 	rts
 
 .endproc
 
-;a helper function for teleporting: 
-; input:	x -> new index 
-; output:	teleport_endpoint_index	-> index where the object got teleported to
-;			x 						-> x position on screen
-;			y						-> y position on screen
 .proc handle_tail_teleport
 
-	lda next_teleport_index
-	sta current_tail_index
-	sta temp_index
+	lda next_teleport_pos
+	sta SNAKE_TAIL_SPRITE_X
+	tax
 
-	lda next_teleport_index + 1
-	sta current_tail_index + 1
-	sta temp_index + 1
+	lda next_teleport_pos + 1
+	sta SNAKE_TAIL_SPRITE_Y
+	tay
 
 
-	jsr calculate_sprite_position
-	
-	ldx temp_x
-	ldy temp_y
+	jsr calculate_grid_index
 
-	stx SNAKE_TAIL_SPRITE_X
-	sty SNAKE_TAIL_SPRITE_Y
+	stx current_tail_index
+	sty current_tail_index + 1
 	rts
 .endproc
 .proc handle_head_teleport
 
 	jsr head_spawn_body_piece
 	lda #1
-	sta can_spawn_fat
 	sta can_spawn_teleport_exit
+	sta can_spawn_fat
 
 
-	lda teleport_endpoint_index
-	sta next_teleport_index
-	sta current_head_index
-	sta temp_index
+	lda teleport_endpoint_pos
+	sta next_teleport_pos
+	sta SNAKE_HEAD_SPRITE_X
+	sta temp_x
 
-	lda teleport_endpoint_index + 1
-	sta next_teleport_index + 1
-	sta current_head_index + 1
-	sta temp_index + 1
+	lda teleport_endpoint_pos + 1
+	sta next_teleport_pos + 1
+	sta SNAKE_HEAD_SPRITE_Y
+	sta temp_y
 
+	ldx SNAKE_HEAD_SPRITE_X
+	ldy SNAKE_HEAD_SPRITE_Y
 
-	jsr calculate_sprite_position
+	jsr calculate_grid_index
 	
-	ldx temp_x
-	ldy temp_y
 
-	stx SNAKE_HEAD_SPRITE_X
-	sty SNAKE_HEAD_SPRITE_Y
+	stx current_head_index
+	sty current_head_index + 1
 	rts
 .endproc
 ;*****************************************************************
