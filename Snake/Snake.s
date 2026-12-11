@@ -102,6 +102,8 @@ GRASS_SPRITE_MAX_PER_ROW = 5 ; parameter: max grass decorations on the same grid
 .assert GRASS_SPRITE_COUNT <= 32, error, "grass_sprites_init uses bmi on the OAM offset, so max 32 sprites (offset < 128)"
 GRASS_SPRITE_ATTRIBUTES = %00000010 ; sprite palette 10 (sp2, the pink colours)
 
+GRASS_SPRITE_OAM = oam + 16
+
 BACKGROUND_TELEPORT_ENTRY_RIGHT	= 16
 BACKGROUND_TELEPORT_ENTRY_LEFT	= 17
 BACKGROUND_TELEPORT_ENTRY_UP	= 18
@@ -168,7 +170,7 @@ GAMEMODE_TELEPORTATION		= 2
 
 GAMEMODE_LABEL_COL			= 9
 GAMEMODE_LABEL_ROW			= 3
-GAMEMODE_AMOUNT				= 2 ; the total amount of gamemodes available. used to switch modes in the start screen
+GAMEMODE_AMOUNT				= 3 ; the total amount of gamemodes available. used to switch modes in the start screen
 
 START_LABEL_COL				= 12
 START_LABEL_ROW				= 6
@@ -2723,6 +2725,9 @@ no_overlap:
 .endproc
 .proc handle_head_teleport
 
+	lda #SFX_SNAKE_TP
+	jsr play_sfx
+	
 	jsr head_spawn_body_piece
 	lda #1
 	sta can_spawn_teleport_exit
