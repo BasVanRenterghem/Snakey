@@ -166,11 +166,11 @@ TELEPORT_POINT_SPRITE = 6
 GAMEMODE_BASE				= 0
 GAMEMODE_WALL				= 1
 GAMEMODE_TELEPORTATION		= 2
-; GAMEMODE_MULTIPLAYER		= 3
+GAMEMODE_WALL_TP			= 3
 
 GAMEMODE_LABEL_COL			= 9
 GAMEMODE_LABEL_ROW			= 3
-GAMEMODE_AMOUNT				= 3 ; the total amount of gamemodes available. used to switch modes in the start screen
+GAMEMODE_AMOUNT				= 4 ; the total amount of gamemodes available. used to switch modes in the start screen
 
 START_LABEL_COL				= 12
 START_LABEL_ROW				= 6
@@ -483,6 +483,8 @@ paletteloop:
 	;bit 0+1: which pallete 00,01,10 or 11, 
  	lda #%01000000 ; setting all attributes to default
  	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
+
+ 	lda #%01000010
 	sta TELEPORT_POINT_ATTRIBUTE
 
 	lda #TELEPORT_POINT_SPRITE
@@ -1222,6 +1224,8 @@ end_tail_index_change:
 	beq :+
 		lda gamemode
 		cmp #GAMEMODE_TELEPORTATION
+		beq teleportation_piece_selection
+		cmp #GAMEMODE_WALL_TP
 		beq teleportation_piece_selection
 
 		ldy #6 ;we load 6 into our Y register
@@ -1980,6 +1984,8 @@ return_corner_check:
 
 		lda gamemode
 		cmp #GAMEMODE_TELEPORTATION
+		beq teleport_direction_check
+		cmp #GAMEMODE_WALL_TP
 		beq teleport_direction_check
 
 		tya
@@ -2775,6 +2781,13 @@ check_gamemode_for_effect:
 		jsr spawn_wall
 		rts
 	:
+	cmp #GAMEMODE_WALL_TP
+	bne :+
+		jsr handle_head_teleport
+		jsr create_teleport_point
+		jsr spawn_wall
+		rts
+	:
 	cmp #GAMEMODE_TELEPORTATION
 	bne :+
 		jsr handle_head_teleport
@@ -3265,6 +3278,10 @@ switch_to_game:
 
 	lda gamemode
 	cmp #GAMEMODE_TELEPORTATION
+	bne :+
+		jsr create_teleport_point
+	:
+	cmp #GAMEMODE_WALL_TP
 	bne :+
 		jsr create_teleport_point
 	:
