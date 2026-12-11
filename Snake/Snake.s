@@ -214,7 +214,6 @@ random_cell_index:			.res 2 ; used for holding the random cell index
 random_cell_placement_idx:	.res 1 ; used for holding the cell to place on the grid
 
 ; Special gamemode variables
-teleport_endpoint_pos:	.res 2 ; used to get the new index to teleport towards
 can_spawn_teleport_exit:.res 1 ; used to check if the head_spawn_body_piece should spawn exit or entry
 next_teleport_pos:		.res 16; can hold up to 5 positions
 head_teleport_byte_pos:	.res 1
@@ -2416,8 +2415,8 @@ no_overlap:
 ; code for handling teleportation of the snake
 ;*****************************************************************
 .segment "CODE"
-.proc create_teleport_point
-	lda #BACKGROUND_TELEPORT_POINT
+.proc create_teleport_point ; this part allows the creation (changing positions) of the exit
+	lda #BACKGROUND_TELEPORT_POINT 
 	jsr cell_spawn_random_pos
 
 	lda random_cell_x
