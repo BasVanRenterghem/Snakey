@@ -1,5 +1,5 @@
 ; Snake - BaflKayu
-
+; Spare working version
 ;*****************************************************************
 ; Define NES control register values
 ;*****************************************************************
@@ -3078,3 +3078,4 @@ grid_row_ppu_addresses_LUT:
 
 score_txt:
 .byte 'S','C','O','R', 'E', ':', ' ', 0
+
