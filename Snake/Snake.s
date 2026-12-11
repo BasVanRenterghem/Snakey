@@ -86,8 +86,6 @@ BACKGROUND_BODY_UP_RIGHT = 9
 
 BACKGROUND_BODY_FAT_FIRST = 10
 
-BACKGROUND_TELEPORT_ENTRY_RIGHT	= 16
-BACKGROUND_TELEPORT_ENTRY_LEFT	= 17
 ; Grass decoration tiles, only used for drawing: snake_grid keeps BACKGROUND_EMPTY_INDEX for empty cells ; picked in grass_tile
 GRASS_TILE_FIRST = $60 ; decoration tiles $10-$14 (CHR $0100-$0140)
 GRASS_TILE_COUNT = 5
@@ -103,6 +101,9 @@ GRASS_SPRITE_MAX_PER_ROW = 5 ; parameter: max grass decorations on the same grid
 .assert GRASS_SPRITE_COUNT <= SNAKE_GRID_ROWS * GRASS_SPRITE_MAX_PER_ROW, error, "not enough rows for this many grass sprites"
 .assert GRASS_SPRITE_COUNT <= 32, error, "grass_sprites_init uses bmi on the OAM offset, so max 32 sprites (offset < 128)"
 GRASS_SPRITE_ATTRIBUTES = %00000010 ; sprite palette 10 (sp2, the pink colours)
+
+BACKGROUND_TELEPORT_ENTRY_RIGHT	= 16
+BACKGROUND_TELEPORT_ENTRY_LEFT	= 17
 BACKGROUND_TELEPORT_ENTRY_UP	= 18
 BACKGROUND_TELEPORT_ENTRY_DOWN	= 19
 
@@ -144,9 +145,6 @@ APPLE_SPRITE_Y              = oam + 8
 APPLE_SPRITE_TILE           = oam + 9
 APPLE_SPRITE_ATTRIBUTE      = oam + 10
 APPLE_SPRITE_X              = oam + 11
-
-; Pink flowers decoration sprites start at sprite slot 3, GRASS_SPRITE_COUNT slots (3-15)
-GRASS_SPRITE_OAM            = oam + 12
 
 ; Apple sprite values
 APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
@@ -682,6 +680,7 @@ loop:
 	lda gamestate
 	cmp #STATE_DEAD
 	bne :+
+		ldx #%00011111
 		; ldx #%00011111
 	:
 	stx PPU_MASK
@@ -828,9 +827,12 @@ playing_state_handler: ; the gamestate of the main gameloop
 	; Check the control inputs
 	jsr control_check
 	
+	; update apple
+	jsr update_apple 
 
 	; Handle the snake movement
 	jsr movement
+
 	
 	;if the tail can move, we allow movement. 
 	lda can_tail_move
@@ -851,7 +853,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 
 	; check if the head has entered a cell completely
 	jsr cell_entered
-
 	jmp end_of_mainloop
 
 dead_state_handler:
@@ -1213,7 +1214,6 @@ end_tail_index_change:
 
 	; store our next body piece into X
 	ldx background_placement_idx
-
 
 	lda can_spawn_fat ; we check the bool if we ate a fruit ( spawn a fat piece )
 	cmp #0 ; if it is 0, we skip this
@@ -3263,11 +3263,6 @@ switch_to_game:
 	bne :+
 		jsr create_teleport_point
 	:
-
-
-	lda #STATE_PLAYING
-	sta gamestate ;stores the game screen state into the current screen state variable
-
 	rts
 
 switch_to_pause:
