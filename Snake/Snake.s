@@ -153,6 +153,15 @@ APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
 APPLE_ATTRIBUTES = %00000001 ; sprite palette 01 (sp1 purple)
 APPLE_SIZE = 8 ; sprites are 8x8 pixels
 
+;Teleport point data
+TELEPORT_POINT_Y			= oam + 12
+TELEPORT_POINT_TILE			= oam + 13
+TELEPORT_POINT_ATTRIBUTE	= oam + 14
+TELEPORT_POINT_X			= oam + 15
+
+;teleport point consts
+TELEPORT_POINT_SPRITE = 6
+
 ;gamemodes
 GAMEMODE_BASE				= 0
 GAMEMODE_WALL				= 1
@@ -232,6 +241,7 @@ gamemode:					.res 1	; enumeration of the gamemodes
 									; 2: teleportation
 									; 3: 2 player
 
+
 ;variables for randomly assigning locations to cells
 random_cell_x:				.res 1 ; used in the random cell generation for an x position
 random_cell_y:				.res 1 ; used in the random cell generation for a  y position
@@ -240,9 +250,10 @@ random_cell_placement_idx:	.res 1 ; used for holding the cell to place on the gr
 
 ; Special gamemode variables
 teleport_endpoint_pos:	.res 2 ; used to get the new index to teleport towards
-can_spawn_teleport_exit:	.res 1 ; used to check if the head_spawn_body_piece should spawn exit or entry
+can_spawn_teleport_exit:.res 1 ; used to check if the head_spawn_body_piece should spawn exit or entry
 next_teleport_pos:		.res 16; can hold up to 5 positions
-
+head_teleport_byte_pos:	.res 1
+tail_teleport_byte_pos:	.res 1; these two are used to keep track of the next teleportation position in line.
 
 
 ; snake variables
@@ -473,6 +484,11 @@ paletteloop:
 	;bit 0+1: which pallete 00,01,10 or 11, 
  	lda #%01000000 ; setting all attributes to default
  	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
+	sta TELEPORT_POINT_ATTRIBUTE
+
+	lda #TELEPORT_POINT_SPRITE
+	sta TELEPORT_POINT_TILE
+	
 
 	; Calculate initial head grid index
 	ldx SNAKE_HEAD_SPRITE_X
@@ -564,6 +580,10 @@ snake_initialisation: ;initializations of the snake variables
 
 	lda #1
 	sta start_button_latch
+
+	lda #0
+	sta tail_teleport_byte_pos
+	sta head_teleport_byte_pos
 
 	;ready for mainloop
 	jmp main
@@ -1237,8 +1257,6 @@ teleportation_piece_selection:
 	bne :+
 		ldx #BACKGROUND_TELEPORT_ENTRY_UP
 	:
-	ldy #0
-	sty can_spawn_teleport_exit
 	jmp teleport_piece_end
 
 teleport_piece_exit:
@@ -1260,6 +1278,7 @@ teleport_piece_exit:
 		ldx #BACKGROUND_TELEPORT_EXIT_DOWN
 	:
 	ldy #0
+	sty can_spawn_teleport_exit
 	jmp teleport_piece_end
 
 teleport_piece_end:
@@ -1399,60 +1418,6 @@ init_row:
 
     dex
     bne init_row
-
-    rts
-.endproc
-
-;*****************************************************************
-; Helper function - calculate a sprite coordinate from grid index
-; Input:  temp_index	= index of the object to find
-; Output: temp_x		= sprite X coordinate
-;         temp_y		= sprite Y coordinate
-;*****************************************************************
-.segment "CODE"
-.proc calculate_sprite_position
-    ldy #0
-
-divide_loop_for_pos:
-
-    lda temp_index + 1
-	cmp #0
-    bne subtract_columns
-
-    lda temp_index
-    cmp #SNAKE_GRID_ROWS
-    bcc divide_done_for_pos
-
-subtract_columns:
-
-    lda temp_index
-    sec
-    sbc #SNAKE_GRID_ROWS
-    sta temp_index
-
-    lda temp_index + 1
-    sbc #0
-    sta temp_index + 1
-
-    iny
-    jmp divide_loop_for_pos
-
-divide_done_for_pos:
-
-    sty temp_y
-    lda temp_index
-	asl
-    asl
-    asl
-    sta temp_x
-
-    lda temp_y
-    asl
-    asl
-    asl
-	clc
-	adc #%111
-    sta temp_y
 
     rts
 .endproc
@@ -1845,6 +1810,11 @@ check_head_cell_enter:
 	cmp #0
 	bne return_cell_enter_check
 
+	lda can_spawn_fat
+	cmp #1
+	bne :+
+		jsr fruit_eaten_extra_effects ; a subroutine for handling apple effects depending on the gamemode
+	:
 
 	jsr prepare_body_piece
 
@@ -2418,8 +2388,6 @@ no_overlap:
 		jsr add_score ; picked up an apple -> add to score
 		jsr remove_fruit ; clear the old fruit tile from the grid
 		jsr spawn_apple ; place a new apple somewhere else
-		
-		jsr fruit_eaten_extra_effects ; a subroutine for handling apple effects depending on the gamemode
 no_pickup:
 	rts
 .endproc
@@ -2720,22 +2688,32 @@ no_overlap:
 	jsr cell_spawn_random_pos
 
 	lda random_cell_x
-	sta teleport_endpoint_pos
+	sta TELEPORT_POINT_X
 	lda random_cell_y
-	sta teleport_endpoint_pos + 1
+	sta TELEPORT_POINT_Y
 	rts
 
 .endproc
 
 .proc handle_tail_teleport
 
-	lda next_teleport_pos
-	sta SNAKE_TAIL_SPRITE_X
-	tax
+	ldx tail_teleport_byte_pos
 
-	lda next_teleport_pos + 1
+	lda next_teleport_pos, x
+	sta SNAKE_TAIL_SPRITE_X
+
+	lda next_teleport_pos + 1, x
 	sta SNAKE_TAIL_SPRITE_Y
-	tay
+
+	inx
+	inx
+	txa
+	and #%1111
+	tax
+	stx tail_teleport_byte_pos
+
+	ldx	SNAKE_TAIL_SPRITE_X
+	ldy SNAKE_TAIL_SPRITE_Y
 
 
 	jsr calculate_grid_index
@@ -2751,16 +2729,25 @@ no_overlap:
 	sta can_spawn_teleport_exit
 	sta can_spawn_fat
 
+	ldx head_teleport_byte_pos
 
-	lda teleport_endpoint_pos
-	sta next_teleport_pos
+	lda TELEPORT_POINT_X
+	sta next_teleport_pos, x
 	sta SNAKE_HEAD_SPRITE_X
 	sta temp_x
 
-	lda teleport_endpoint_pos + 1
-	sta next_teleport_pos + 1
+	lda TELEPORT_POINT_Y
+	sta next_teleport_pos + 1, x
 	sta SNAKE_HEAD_SPRITE_Y
 	sta temp_y
+
+	inx
+	inx
+	txa
+	and #%1111
+	tax
+	stx head_teleport_byte_pos
+
 
 	ldx SNAKE_HEAD_SPRITE_X
 	ldy SNAKE_HEAD_SPRITE_Y
