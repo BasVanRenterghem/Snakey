@@ -3552,4 +3552,4 @@ combined_txt:
 .byte ' ','C','O','M','B','I','N','E','D', 0
 
 pause_txt:
-.byte 'P','A','U','S','E',' ', 0
+.byte ' ','P','A','U','S','E',' ', 0
