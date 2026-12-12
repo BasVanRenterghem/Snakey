@@ -476,11 +476,11 @@ paletteloop:
 	stx current_tail_index
 	sty current_tail_index + 1
 
+	jsr test_nametable_palette_change
  	
-	jsr spawn_apple ;spawn in apple before game starts
+	;jsr spawn_apple ;spawn in apple before game starts
  	; get the screen to render
  	jsr ppu_wait_update
-
 
 snake_initialisation: ;initializations of the snake variables
  	lda #PAD_U ;set up as the beginning direction
@@ -538,6 +538,8 @@ snake_initialisation: ;initializations of the snake variables
 
 	lda #GAMEMODE_BASE
 	sta gamemode
+
+	jsr hide_all_sprites
 
 	lda #1
 	sta start_button_latch
@@ -602,15 +604,6 @@ loop:
 		bne :+
 	jsr update_gamemode_label
 	: ;skips the update call
-
-	;Checks if the current gamestate is start or pause and hides all sprites if so
-	lda gamestate
-	cmp #STATE_START
-	bne :+
-	cmp #STATE_PAUSED
-	bne :+
-	jsr hide_all_sprites
-	:
 
 	lda pause_screen_draw_latch
 	cmp #1
@@ -778,7 +771,6 @@ irq:
 		jmp end_of_mainloop
 
 playing_state_handler: ; the gamestate of the main gameloop
-	jsr check_screen_input
 
 	; Sets the scroll to the main screen
 	jsr scroll_to_main_namespace
@@ -806,6 +798,8 @@ playing_state_handler: ; the gamestate of the main gameloop
 
 	; check if the head has entered a cell completely
 	jsr cell_entered
+
+	jsr check_screen_input
 
 	jmp end_of_mainloop
 
@@ -2782,17 +2776,36 @@ fill_column:
 .proc hide_all_sprites
 	;Bit 5 of the sprite attributes "hides" them behind the background
 
-	lda SNAKE_HEAD_SPRITE_ATTRIBUTE ; Makes sure to keep the initial attributes
- 	ora #%00100000 ; hide this sprite behind the background
- 	sta SNAKE_HEAD_SPRITE_ATTRIBUTE ; set attributes
+	ldx#0
+hide_sprites:
 
-	lda SNAKE_TAIL_SPRITE_ATTRIBUTE ; Makes sure to keep the initial attributes
-	ora #%00100000 ; hide this sprite behind the background
- 	sta SNAKE_TAIL_SPRITE_ATTRIBUTE ; set attributes
+	inx ; jump over y pos
+	inx ; jump over tile index
+	lda oam, x ;store current attribute in a
+	and #%11011111; make sure our bit 5 is empty
+	ora #%00100000 ; adding bit 5 to 1
+	sta oam, x ;storing new value
+	inx ; skipping over x value
+	inx ; skipping over x value
+	bne hide_sprites ; breaks automatically when looping back to 0 as zero flag gets put to 0 and 256/4 = 64 
 
-	lda APPLE_SPRITE_ATTRIBUTE ; Makes sure to keep the initial attributes
-	ora #%00100000 ; hide this sprite behind the background
- 	sta APPLE_SPRITE_ATTRIBUTE ; set attributes
+	rts
+.endproc
+
+.segment "CODE"
+.proc show_all_sprites
+	;Bit 5 of the sprite attributes "hides/shows" them behind the background
+
+ldx #0
+show_sprites:
+	inx ; jump over y pos
+	inx ; jump over tile index
+	lda oam, x ; grab current attribute
+	and #%11011111; make sure our bit 5 is empty
+   	sta oam, x ;storing new value
+	inx ; skippign over x value
+	inx ; skipping over x value
+	bne show_sprites ; breaks automatically when looping back to 0 as zero flag gets put to 0 and 256/4 = 64 
 
 	rts
 .endproc
@@ -2997,8 +3010,9 @@ increase_gamemode:
 switch_to_game:
 	lda select_button_latch
 
-		cmp #1
-	beq :+ ;Branches if the screen buffer latch is = 1, so when
+	cmp #1
+	beq :+ ;Branches if the screen buffer latch is = 1, so when select is being held
+		jsr show_all_sprites
 		lda #STATE_PLAYING
 		sta gamestate ;stores the game screen state into the current screen state variable
 		lda #2
@@ -3012,6 +3026,7 @@ switch_to_pause:
 
 		cmp #2
 	beq :+
+		jsr hide_all_sprites
 		jsr scroll_to_secondary_namespace
 		lda #STATE_PAUSED
 		sta gamestate
@@ -3027,6 +3042,22 @@ set_restart:
 	rts
 .endproc
 
+.segment "CODE"
+.proc test_nametable_palette_change
+	lda PPU_STATUS ; reset address latch
+  	lda #$2B
+  	sta PPU_VRAM_ADDRESS
+	lda #$C0
+	sta PPU_VRAM_ADDRESS
+	lda #%10101010
+	ldx #64
+loop_attribute_table:
+	sta PPU_VRAM_IO
+	dex
+	cpx #0
+	bne loop_attribute_table
+	rts
+.endproc
 
 
 ;*****************************************************************
@@ -3037,7 +3068,7 @@ set_restart:
 default_palette:
 .byte $0F,$09,$19,$28 ; bg0 dark green, green, yellow, 
 .byte $0F,$15,$26,$37 ; bg1 purplepink, pink, off-white -> the score rows
-.byte $0F,$01,$11,$21 ; bg2 blue
+.byte $09,$0F,$19,$28 ; bg2 base palette with black not being transparent
 .byte $0F,$00,$10,$30 ; bg3 greyscale
 
 .byte $0F,$0A,$1A,$29 ; sp0 green 
