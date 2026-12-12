@@ -517,7 +517,7 @@ paletteloop:
 
 	jsr test_nametable_palette_change
  	
-	; jsr spawn_apple ;spawn in apple before game starts
+	;jsr spawn_apple ;spawn in apple before game starts
  	; get the screen to render
  	jsr ppu_wait_update
 
