@@ -2740,6 +2740,7 @@ no_overlap:
 .proc handle_head_teleport
 
 	lda #SFX_SNAKE_TP
+	sta sfx_track
 	jsr play_sfx
 	
 	jsr head_spawn_body_piece
@@ -3430,6 +3431,9 @@ switch_to_game:
 		sta gamestate ;stores the game screen state into the current screen state variable
 		lda #2
 		sta select_button_latch
+		lda #SFX_SNAKE_SELECT
+		sta sfx_track
+		jsr play_sfx
 	 ;	pause screen buffered in main loop
 	:
 
@@ -3455,6 +3459,9 @@ switch_to_pause:
 		sta gamestate
 		lda #1
 		sta select_button_latch
+		lda #SFX_SNAKE_SELECT
+		sta sfx_track
+		jsr play_sfx
 	
 		:
 	rts
