@@ -149,8 +149,8 @@ APPLE_SPRITE_ATTRIBUTE      = oam + 10
 APPLE_SPRITE_X              = oam + 11
 
 ; Apple sprite values
-;APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
-APPLE_TILE_INDEX = 3 ; sprite 
+APPLE_TILE_INDEX = 5 ; which index of sprite we are using for the apple
+;APPLE_TILE_INDEX = 3 ; sprite 
 APPLE_ATTRIBUTES = %00000001 ; sprite palette 01
 APPLE_SIZE = 8 
 
@@ -832,8 +832,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 	; Check the control inputs
 	jsr control_check
 	
-	; update apple
-	jsr update_apple 
 
 	; Handle the snake movement
 	jsr movement
@@ -846,12 +844,9 @@ playing_state_handler: ; the gamestate of the main gameloop
 		jsr tail_movement
 	:
 
-
 	; Handle the head position on the grid
 	jsr head_check_grid_position
 	
-	; update apple
-	jsr update_apple
 	
 	; after a single pixel movement, we will check if we have died or not
 	jsr check_death
@@ -2224,27 +2219,27 @@ move_tail_down:
 
 ; random_grid_position: random cell inside the grid, as sprite pixel position ; used by spawn_apple and grass_sprites_init
 ; Output: X = pixel X (column 0-29), A = pixel Y (row 0-25) ; Uses: A, X, Y (random overwrites Y)
-;.proc random_grid_position
-;random_column:
-;	jsr random
-;	and #%00011111 ; 0-31
-;	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
-;	bcs random_column ; so try again with a new number
-;	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
-;	asl
-;	asl ; no clc needed: the column is < 32, so only 0 bits were shifted out -> carry is clear
-;	adc #SNAKE_GRID_START_X ; skip the left wall
-;	tax ; X = pixel X (random keeps X)
-;random_row:
-;	jsr random
-;	and #%00011111 ; 0-31
-;	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
-;	bcs random_row ; so try again with a new number
-;	asl ; x8 -> pixel offset of the row
-;	asl
-;	asl ; (carry is clear, same as the column)
-;	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
-;	rts ; A = pixel Y
+.proc random_grid_position
+random_column:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_COLUMNS ; carry is set if column >= 30, outside the grid
+	bcs random_column ; so try again with a new number
+	asl ; x8 -> pixel offset of the column (max 29 * 8 = 232, fits in a byte)
+	asl
+	asl ; no clc needed: the column is < 32, so only 0 bits were shifted out -> carry is clear
+	adc #SNAKE_GRID_START_X ; skip the left wall
+	tax ; X = pixel X (random keeps X)
+random_row:
+	jsr random
+	and #%00011111 ; 0-31
+	cmp #SNAKE_GRID_ROWS ; carry is set if row >= 26, outside the grid
+	bcs random_row ; so try again with a new number
+	asl ; x8 -> pixel offset of the row
+	asl
+	asl ; (carry is clear, same as the column)
+	adc #SNAKE_GRID_START_Y ; skip the top wall (includes the 1 pixel sprite Y offset)
+	rts ; A = pixel Y
 .endproc
 
 
