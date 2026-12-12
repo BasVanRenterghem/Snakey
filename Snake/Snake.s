@@ -172,7 +172,7 @@ GAMEMODE_LABEL_ROW			= 3
 GAMEMODE_AMOUNT				= 4 ; the total amount of gamemodes available. used to switch modes in the start screen
 
 
-START_LABEL_COL				= 11
+START_LABEL_COL				= 13
 START_LABEL_ROW				= 6
 
 SMALLER_THAN_SYMBOL			= 29
@@ -296,7 +296,7 @@ restart_variable: 			.res 1 ; if set to 1: restart at next main loop cycle.
 scroll_offset_y:			.res 1 ; set the y scroll offset
 gamemode_label_col:			.res 1 ; used to offset the gamemode during start to center the label
 
-gamemode_latch:		.res 1 ; used to only draw the gamemode screen if it updates
+gamemode_latch:				.res 1 ; used to only draw the gamemode screen if it updates
 pause_screen_draw_latch:	.res 1 ; used to draw the pause screen once after the game started
 select_button_latch:		.res 1 ; used to only take one input to pause the game. 0 means not buffered, 1 buffered in pause screen, 2 buffered in playing screen
 start_button_latch:			.res 1 ; used to only take one input while starting the game. by default set to 1 and kept as long as the start button is held down
