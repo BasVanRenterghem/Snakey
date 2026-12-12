@@ -3456,8 +3456,6 @@ switch_to_game:
 		jsr play_sfx
 	 ;	pause screen buffered in main loop
 	:
-
-
 	rts
 
 switch_to_pause:
