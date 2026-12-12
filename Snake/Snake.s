@@ -2698,6 +2698,23 @@ no_overlap:
 ; code for handling teleportation of the snake
 ;*****************************************************************
 .segment "CODE"
+.proc spawn_teleport_on_start
+	lda gamestate
+	cmp #STATE_START
+	beq :+
+		rts
+	:
+	lda gamemode
+	cmp #GAMEMODE_TELEPORTATION
+	bne :+
+		jsr create_teleport_point
+	:
+	cmp #GAMEMODE_WALL_TP
+	bne :+
+		jsr create_teleport_point
+	:
+	rts
+.endproc
 .proc create_teleport_point ; this part allows the creation (changing positions) of the exit
 	lda #BACKGROUND_TELEPORT_POINT 
 	jsr cell_spawn_random_pos
@@ -2776,6 +2793,8 @@ no_overlap:
 
 	stx current_head_index
 	sty current_head_index + 1
+
+	jsr check_death
 	rts
 .endproc
 ;*****************************************************************
@@ -3427,6 +3446,7 @@ switch_to_game:
 	cmp #1
 	beq :+ ;Branches if the screen buffer latch is = 1, so when select is being held
 		jsr show_all_sprites
+		jsr spawn_teleport_on_start
 		lda #STATE_PLAYING
 		sta gamestate ;stores the game screen state into the current screen state variable
 		lda #2
@@ -3437,15 +3457,7 @@ switch_to_game:
 	 ;	pause screen buffered in main loop
 	:
 
-	lda gamemode
-	cmp #GAMEMODE_TELEPORTATION
-	bne :+
-		jsr create_teleport_point
-	:
-	cmp #GAMEMODE_WALL_TP
-	bne :+
-		jsr create_teleport_point
-	:
+
 	rts
 
 switch_to_pause:
