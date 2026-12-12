@@ -2247,9 +2247,7 @@ move_tail_down:
 ;	rts ; A = pixel Y
 .endproc
 
-; apple on a random empty cell inside the grid ; never on body piece / on snake head
-; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
-; the apple sprite is placed on top of it ; Uses: temp_pointer, temp_variable, grid_row, grid_column
+
 ; apple on a random empty cell inside the grid (not on body/head)
 ; the fruit is stored in snake_grid as BACKGROUND_FRUIT_INDEX + drawn as background tile,
 ; the apple sprite placed on top
