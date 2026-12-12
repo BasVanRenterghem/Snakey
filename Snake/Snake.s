@@ -516,7 +516,7 @@ paletteloop:
 	sty current_tail_index + 1
 
  	
-	jsr spawn_apple ;spawn in apple before game starts
+	; jsr spawn_apple ;spawn in apple before game starts
  	; get the screen to render
  	jsr ppu_wait_update
 
