@@ -168,14 +168,16 @@ GAMEMODE_WALL				= 1
 GAMEMODE_TELEPORTATION		= 2
 GAMEMODE_WALL_TP			= 3
 
-GAMEMODE_LABEL_COL			= 9
 GAMEMODE_LABEL_ROW			= 3
 GAMEMODE_AMOUNT				= 4 ; the total amount of gamemodes available. used to switch modes in the start screen
 
-START_LABEL_COL				= 12
+
+START_LABEL_COL				= 11
 START_LABEL_ROW				= 6
 
-BLACK_TILE_IDX				= 31 ; used as a black color for the start screen
+SMALLER_THAN_SYMBOL			= 29
+GREATER_THAN_SYMBOL			= 30
+STARTSCREEN_EMPTY_TILE		= 31 ; used as a black color for the start screen
 
 ; SFX Track Numbers
 SFX_SNAKE_SPAWN = 0
@@ -292,9 +294,14 @@ sfx_current_channel:		.res 1 ; current channel for sfx, updates between 0 and 1
 
 restart_variable: 			.res 1 ; if set to 1: restart at next main loop cycle.
 scroll_offset_y:			.res 1 ; set the y scroll offset
+gamemode_label_col:			.res 1 ; used to offset the gamemode during start to center the label
+
+gamemode_latch:		.res 1 ; used to only draw the gamemode screen if it updates
 pause_screen_draw_latch:	.res 1 ; used to draw the pause screen once after the game started
 select_button_latch:		.res 1 ; used to only take one input to pause the game. 0 means not buffered, 1 buffered in pause screen, 2 buffered in playing screen
 start_button_latch:			.res 1 ; used to only take one input while starting the game. by default set to 1 and kept as long as the start button is held down
+left_button_latch:			.res 1 ; used to only take one input while switching gamemodes.
+right_button_latch:			.res 1 ; used to only take one input while switching gamemodes.
 
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
@@ -584,6 +591,9 @@ snake_initialisation: ;initializations of the snake variables
 	lda #1
 	sta start_button_latch
 
+	lda #1
+	sta gamemode_latch
+
 	lda #0
 	sta tail_teleport_byte_pos
 	sta head_teleport_byte_pos
@@ -645,6 +655,9 @@ loop:
 
 	lda gamestate
 	cmp #STATE_START
+		bne :+
+	lda #1
+	cmp gamemode_latch
 		bne :+
 	jsr update_gamemode_label
 	: ;skips the update call
@@ -2950,7 +2963,8 @@ dead:
 	
 fill_row:
 fill_column:
-	lda #BLACK_TILE_IDX
+	lda #STARTSCREEN_EMPTY_TILE
+
 	sta PPU_VRAM_IO
 	dex
 	bne fill_column
@@ -2963,8 +2977,8 @@ fill_column:
   	lda #$28 ; set PPU address to $2800 (top left)
   	sta PPU_VRAM_ADDRESS
 
-	lda #START_LABEL_COL ;start writting from the 13th column
-	ldy #START_LABEL_ROW ;start writting from the 6th row
+	lda #START_LABEL_COL ;start writting from the column specified
+	ldy #START_LABEL_ROW ;start writting from the row specified
 
 	;Loops y times and increases the address by 32 to move to the next row
 	loop_row:
@@ -2974,71 +2988,17 @@ fill_column:
 
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
 
-	lda #'S' ; sprite for S
-		sta PPU_VRAM_IO ; draws S
-
-	lda #'N' ; sprite for N
-		sta PPU_VRAM_IO ; draws N
-
-	lda #'A' ; sprite for A
-		sta PPU_VRAM_IO ; draws A
-			
-	lda #'K' ; sprite for K
-		sta PPU_VRAM_IO ; draws K
-
-	lda #'E' ; sprite for E
-		sta PPU_VRAM_IO ; draws E
-
-
-	;Draws the GameModelabel
-	lda PPU_STATUS ; reset address latch
-  	lda #$29 ; set PPU address to $2900 (middle)
-  	sta PPU_VRAM_ADDRESS
-	
-	lda #GAMEMODE_LABEL_COL ;start writting from the GAMEMODE_LABEL_COLUMN
-	ldy #GAMEMODE_LABEL_ROW ;start writting from the GAMEMODE_LABEL_ROW
-
-	;Loops y times and increases the address by 32 to move to the next row
-	loop_row2:
-		adc #32 ;Moves the address to the next row
-		dey ;decrements y
-		bne loop_row2 ;continues the loop until y is 0
-
-	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
-
-	lda #'G' ; sprite for G
-		sta PPU_VRAM_IO ; draws G
-
-	lda #'A' ; sprite for A
-		sta PPU_VRAM_IO ; draws A
-
-	lda #'M' ; sprite for M
-		sta PPU_VRAM_IO ; draws M
-
-	lda #'E' ; sprite for E
-		sta PPU_VRAM_IO ; draws E
-
-	lda #'M' ; sprite for M
-		sta PPU_VRAM_IO ; draws M
-
-	lda #'O' ; sprite for O
-		sta PPU_VRAM_IO ; draws O
-
-	lda #'D' ; sprite for D
-		sta PPU_VRAM_IO ; draws D
-
-	lda #'E' ; sprite for E
-		sta PPU_VRAM_IO ; draws E	
-
-	lda #':' ; sprite for :
-		sta PPU_VRAM_IO ; draws :
-
-	lda #BLACK_TILE_IDX ; sprite for blank space
-		sta PPU_VRAM_IO ; draws blank space
+	ldx #0
+	snakey_text_loop:
+    	lda snakey_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp snakey_text_loop
+	:
 
 	;sets the current gamemode number, depending on the current gamemode
 	jsr update_gamemode_label
-	jsr hide_all_sprites
 
 	rts
 .endproc
@@ -3047,7 +3007,7 @@ fill_column:
 .proc hide_all_sprites
 	;Bit 5 of the sprite attributes "hides" them behind the background
 
-	ldx#0
+	ldx #0
 hide_sprites:
 
 	inx ; jump over y pos
@@ -3083,13 +3043,65 @@ show_sprites:
 
 .segment "CODE"
 .proc update_gamemode_label
+	lda #0
+	sta gamemode_latch ;resets the gamemode latch
 
-	;Sets the write location for the gamemode label number
+	;loads the offsets for the gamemode labels
+	lda gamemode
+	cmp #GAMEMODE_BASE ;checks if the current gamemode is base mode
+	bne :+
+		lda #6
+		sta gamemode_label_col
+
+	:	
+	cmp #GAMEMODE_WALL ;checks if the current gamemode is wall mode
+	bne :+
+		lda #6
+		sta gamemode_label_col
+
+	:	
+	cmp #GAMEMODE_TELEPORTATION ;checks if the current gamemode is tp mode
+	bne :+
+		lda #2
+		sta gamemode_label_col 
+
+	:	
+	cmp #GAMEMODE_WALL_TP ;checks if the current gamemode is combined mode
+	bne :+
+		lda #6
+		sta gamemode_label_col
+
+	:
+
+
+	;clears the entire gamemode label line
+	lda PPU_STATUS ; reset address latch
+  	lda #$29 ; set PPU address to $2900 (middle)
+  	sta PPU_VRAM_ADDRESS
+	lda #0
+	ldy #GAMEMODE_LABEL_ROW
+
+	;Loops y times and increases the address by 32 to move to the next row
+	set_clear_row:
+		adc #32 ;Moves the address to the next row
+		dey ;decrements y
+		bne set_clear_row ;continues the loop until y is 0
+
+	sta PPU_VRAM_ADDRESS
+
+	lda #STARTSCREEN_EMPTY_TILE
+	ldx #32
+	clear_gamemode_label:
+		sta PPU_VRAM_IO ;fills the io with an empty tile
+		dex ;decrements x
+		bne clear_gamemode_label ;continues the loop until x is 0
+
+	;Draws the GameModelabel
 	lda PPU_STATUS ; reset address latch
   	lda #$29 ; set PPU address to $2900 (middle)
   	sta PPU_VRAM_ADDRESS
 	
-	lda #GAMEMODE_LABEL_COL ;start writting from the GAMEMODE_LABEL_COLUMN
+	lda gamemode_label_col ;start writting from the gamemode_label_col
 	ldy #GAMEMODE_LABEL_ROW ;start writting from the GAMEMODE_LABEL_ROW
 
 	;Loops y times and increases the address by 32 to move to the next row
@@ -3098,15 +3110,119 @@ show_sprites:
 		dey ;decrements y
 		bne loop_row2 ;continues the loop until y is 0
 
-	adc #10 ;skips 10 positions to be at the right pos (the skipped positions are the "gamemode:_" sprites)
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
 
-	lda #'0' ; loads in the sprite for "0"
-	adc gamemode ;adds the current gamemode ontop of that which sets the current sprite = the gamemode index	
-	sta PPU_VRAM_IO ; draws the current gamemode index
+	ldx #0
+	gamemode_text_loop:
+    	lda gamemode_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp gamemode_text_loop
+	:
+
+	;draws the gamemode label
+	lda gamemode
+
+	cmp #0 ;checks if the current gamemode is base mode
+	bne :+
+		jsr draw_base_mode_label
+
+	:
+
+	cmp #1 ;checks if the current gamemode is wall mode
+	bne :+
+		jsr draw_wall_mode_label
+	:
+
+	cmp #2 ;checks if the current gamemode is tp mode
+	bne :+
+		jsr draw_tp_mode_label
+	:
+
+	cmp #3 ;checks if the current gamemode is combined mode
+	bne :+
+		jsr draw_combined_mode_label
+	:
 
 	rts
 .endproc
+
+.segment "CODE"
+.proc draw_base_mode_label
+	ldx #0
+	base_text_loop:
+    	lda normal_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp base_text_loop
+	:
+
+	lda #GREATER_THAN_SYMBOL ; loads in the sprite for ">"
+		sta PPU_VRAM_IO
+
+	rts
+.endproc
+
+.segment "CODE"
+.proc draw_wall_mode_label
+	lda #SMALLER_THAN_SYMBOL
+	sta PPU_VRAM_IO
+
+	ldx #0
+	wall_text_loop:
+    	lda wall_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp wall_text_loop
+	:
+
+	lda #GREATER_THAN_SYMBOL
+	sta PPU_VRAM_IO
+
+	rts
+.endproc
+
+.segment "CODE"
+.proc draw_tp_mode_label
+	lda #SMALLER_THAN_SYMBOL
+	sta PPU_VRAM_IO
+
+	ldx #0
+	tp_text_loop:
+    	lda teleportation_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp tp_text_loop
+	:
+
+	lda #GREATER_THAN_SYMBOL
+	sta PPU_VRAM_IO
+
+	rts
+.endproc
+
+.segment "CODE"
+.proc draw_combined_mode_label
+lda #SMALLER_THAN_SYMBOL
+	sta PPU_VRAM_IO
+
+	ldx #0
+	combined_text_loop:
+    	lda combined_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp combined_text_loop
+	:
+
+	rts
+.endproc
+
+
 
 .segment "CODE"
 .proc draw_pause_screen
@@ -3125,44 +3241,38 @@ show_sprites:
 
 	sta PPU_VRAM_ADDRESS ;sets the position to x (column) and y (row)
 
-	lda #'P' ;loads sprite for p
-		sta PPU_VRAM_IO
-
-	lda #'A' ;loads sprite for a
-		sta PPU_VRAM_IO
-
-	lda #'U' ;loads sprite for u
-		sta PPU_VRAM_IO
-
-	lda #'S' ;loads sprite for s
-		sta PPU_VRAM_IO
-
-	lda #'E' ;loads sprite for e
-		sta PPU_VRAM_IO
+	ldx #0
+	pause_text_loop:
+    	lda pause_txt, x
+    	beq :+
+   		sta PPU_VRAM_IO
+    	inx
+    	jmp pause_text_loop
+	:
 
 	;Clean up the "Gamemode: " tag 
 
+	;clears the entire gamemode label line
 	lda PPU_STATUS ; reset address latch
   	lda #$29 ; set PPU address to $2900 (middle)
   	sta PPU_VRAM_ADDRESS
-
-	lda #GAMEMODE_LABEL_COL ;start writting from the GAMEMODE_LABEL_COLUMN
-	ldy #GAMEMODE_LABEL_ROW ;start writting from the GAMEMODE_LABEL_ROW
+	lda #0
+	ldy #GAMEMODE_LABEL_ROW
 
 	;Loops y times and increases the address by 32 to move to the next row
-	loop_row:
+	set_clear_row:
 		adc #32 ;Moves the address to the next row
 		dey ;decrements y
-		bne loop_row ;continues the loop until y is 0
-	
+		bne set_clear_row ;continues the loop until y is 0
+
 	sta PPU_VRAM_ADDRESS
-	;has to cleanup 12 tiles in total (g,a,m,e,m,o,d,e,:,_,0,0)
-	ldx #12
-	lda #BLACK_TILE_IDX
-	cleanup_loop:
-		sta PPU_VRAM_IO
-		dex
-		bne cleanup_loop
+
+	lda #STARTSCREEN_EMPTY_TILE
+	ldx #32
+	clear_gamemode_label:
+		sta PPU_VRAM_IO ;fills the io with an empty tile
+		dex ;decrements x
+		bne clear_gamemode_label ;continues the loop until x is 0
 
 	lda #0
 	sta pause_screen_draw_latch ;ensures that the pause screen gets drawn only once
@@ -3218,15 +3328,39 @@ handle_start_screen_input:
 	:
 	lda #0
 	sta start_button_latch ;start button not held down
-
 	:
 
 	;handles the current gamemode selection. Press left to decrease and right to increase
 	lda gamepad
 	cmp #PAD_L
-	beq decrease_gamemode
+	bne :+
+		lda left_button_latch
+		cmp #1
+		beq :++
+		jsr decrease_gamemode
+
+		rts
+
+	:
+	lda #0
+	sta left_button_latch ;left button is not held down
+	: ;skip resetting the latch
+
+	lda gamepad
 	cmp #PAD_R
-	beq increase_gamemode
+	bne :+
+		lda right_button_latch
+		cmp #1
+		beq :++
+		jsr increase_gamemode
+
+		rts
+
+	:
+	lda #0
+	sta right_button_latch ;right button is not held down (Or left one is held down)
+
+	: ;skip resetting the latch
 	rts
 
 handle_playing_screen_input:
@@ -3265,6 +3399,10 @@ decrease_gamemode:
 
 	:
 	dec gamemode ;decreases the gamemode
+	lda #1
+	sta gamemode_latch ;sets the gamemode latch to update the label
+	lda #1
+	sta left_button_latch ;sets the left button latch to allow one input at a time
 	rts
 
 increase_gamemode:
@@ -3275,6 +3413,10 @@ increase_gamemode:
 
 	:
 	inc gamemode
+	lda #1
+	sta gamemode_latch ;sets the gamemode latch to update the label
+	lda #1
+	sta right_button_latch ;sets the right button latch to allow one input at a time
 	rts
 
 
@@ -3390,3 +3532,24 @@ grid_row_ppu_addresses_LUT:
 
 score_txt:
 .byte 'S','C','O','R', 'E', ':', ' ', 0
+
+snakey_txt:
+.byte 'S','N','A','K', 'E', 'Y', 0
+
+gamemode_txt:
+.byte 'G','A','M','E', 'M', 'O', 'D', 'E', ':', ' ', 0
+
+normal_txt:
+.byte 'N','O','R','M', 'A', 'L',' ', 0
+
+wall_txt:
+.byte ' ','W','A','L','L',' ',  0
+
+teleportation_txt:
+.byte ' ','T','E','L','E','P','O','R','T','A','T','I','O','N',' ', 0
+
+combined_txt:
+.byte ' ','C','O','M','B','I','N','E','D', 0
+
+pause_txt:
+.byte 'P','A','U','S','E',' ', 0
