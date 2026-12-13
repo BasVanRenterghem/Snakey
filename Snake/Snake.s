@@ -3421,6 +3421,11 @@ decrease_gamemode:
 	dec gamemode ;decreases the gamemode
 	lda #1
 	sta gamemode_latch ;sets the gamemode latch to update the label
+
+	lda #SFX_SNAKE_SELECT
+	sta sfx_track
+	jsr play_sfx
+
 	lda #1
 	sta left_button_latch ;sets the left button latch to allow one input at a time
 	rts
@@ -3435,6 +3440,11 @@ increase_gamemode:
 	inc gamemode
 	lda #1
 	sta gamemode_latch ;sets the gamemode latch to update the label
+
+	lda #SFX_SNAKE_SELECT
+	sta sfx_track
+	jsr play_sfx
+
 	lda #1
 	sta right_button_latch ;sets the right button latch to allow one input at a time
 	rts
@@ -3451,9 +3461,6 @@ switch_to_game:
 		sta gamestate ;stores the game screen state into the current screen state variable
 		lda #2
 		sta select_button_latch
-		lda #SFX_SNAKE_SELECT
-		sta sfx_track
-		jsr play_sfx
 	 ;	pause screen buffered in main loop
 	:
 	rts
