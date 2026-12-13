@@ -179,6 +179,9 @@ SMALLER_THAN_SYMBOL			= 29
 GREATER_THAN_SYMBOL			= 30
 STARTSCREEN_EMPTY_TILE		= 31 ; used as a black color for the start screen
 
+SNAKE_CHAIR_BEGIN_TILE 		= $68
+SNAKE_CHAIR_START_OFFSET	= 13
+
 ; SFX Track Numbers
 SFX_SNAKE_SPAWN = 0
 SFX_SNAKE_TP = 1
@@ -302,6 +305,7 @@ select_button_latch:		.res 1 ; used to only take one input to pause the game. 0 
 start_button_latch:			.res 1 ; used to only take one input while starting the game. by default set to 1 and kept as long as the start button is held down
 left_button_latch:			.res 1 ; used to only take one input while switching gamemodes.
 right_button_latch:			.res 1 ; used to only take one input while switching gamemodes.
+snake_chair_current_tile:	.res 1
 
 ;*****************************************************************
 ; Sprite OAM Data area - copied to VRAM in NMI routine
@@ -468,6 +472,7 @@ paletteloop:
 	; overwrite nametable TODO needs startscreen instead
 	jsr background_init
 	jsr init_start_screen
+	jsr draw_chair_snake
 
 	; resetting scroll to make sure we work with no offset
 	lda PPU_STATUS          ; reset the write latch
@@ -3297,6 +3302,40 @@ lda #SMALLER_THAN_SYMBOL
 	lda #0
 	sta pause_screen_draw_latch ;ensures that the pause screen gets drawn only once
 	rts
+.endproc
+
+.segment "CODE"
+.proc draw_chair_snake
+	ldx #8 ;sprite width
+	ldy #8 ;sprite height
+
+	lda PPU_STATUS ; reset address latch
+  	lda #$2a ; set PPU address to $2A00 (lower half)
+  	sta PPU_VRAM_ADDRESS
+	lda #SNAKE_CHAIR_START_OFFSET
+	sta PPU_VRAM_ADDRESS
+
+	lda #SNAKE_CHAIR_BEGIN_TILE - 1 ;-1 because we adc insantly
+	clc
+loop_width:
+	adc #1
+	sta PPU_VRAM_IO
+	sta snake_chair_current_tile
+	dex
+	bne loop_width
+	ldx #24
+	lda #STARTSCREEN_EMPTY_TILE
+increase_vram_adr:
+	sta PPU_VRAM_IO
+	dex
+	bne increase_vram_adr
+	ldx #8
+	lda snake_chair_current_tile
+	adc #7 ;jumps 7 tiles to be at the next one next loop (8-1 because we instantly increase by 1)
+	dey
+	cpy #0
+	bne loop_width
+
 .endproc
 
 .segment "CODE"
