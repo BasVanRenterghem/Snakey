@@ -15,12 +15,16 @@ Made by: Bas, Florian, Kaat and Sacha
 - Combines the Wall and Teleportation gamemodes. 
 
 # Controls
+## Gameplay Loop:
 - The snake auto moves, you can redirect it by using the arrow buttons on gamepad.
+- Pressing select pauses the game.
+## Pause Screen:
+- Pressing start sends the player back to the start.
+- Pressing select continues the game.
+## Start Screen:
 - Using the left and right button on the gamepad allows the player to change the current gamemode
-- Pressing start in the start menu starts the game.
-- Pressing select in the game, pauses the game.
-- Pressing start in the pause menu sends the player back to the start.
-- Pressing select in the pause menu continues the game.
+- Pressing start starts the game.
+## Death Screen:
 - Pressing start in the death screen send the player back to the start. 
 
 # Acknowledgements
