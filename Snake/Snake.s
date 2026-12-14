@@ -588,7 +588,7 @@ snake_initialisation: ;initializations of the snake variables
     sbc #SNAKE_GRID_COLUMNS
     sta current_head_index
 
-	lda #GAMEMODE_TELEPORTATION
+	lda #GAMEMODE_BASE
 	sta gamemode
 
 	jsr hide_all_sprites
@@ -841,8 +841,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 	; Check the control inputs
 	jsr control_check
 	
-	; update apple
-	jsr update_apple 
 
 	; Handle the snake movement
 	jsr movement
@@ -859,8 +857,6 @@ playing_state_handler: ; the gamestate of the main gameloop
 	; Handle the head position on the grid
 	jsr head_check_grid_position
 	
-	; update apple
-	jsr update_apple
 	
 	; after a single pixel movement, we will check if we have died or not
 	jsr check_death
