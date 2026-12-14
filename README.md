@@ -7,24 +7,24 @@ Made by: Bas, Florian, Kaat and Sacha
 - Try avoiding the walls and your own body, which would cause a game over.
 
 # Gamemodes:
-## Walls:
+### Walls:
 - Eating an apple spawns a random wall. Upon impact the snake dies.
-## Teleportation:
+### Teleportation:
 - Eating an apple teleports the player to the arrow. This arrow relocates itself when a teleportation had happened
-## Combination:
+### Combination:
 - Combines the Wall and Teleportation gamemodes. 
 
 # Controls
-## Gameplay Loop:
+### Gameplay Loop:
 - The snake auto moves, you can redirect it by using the arrow buttons on gamepad.
 - Pressing select pauses the game.
-## Pause Screen:
+### Pause Screen:
 - Pressing start sends the player back to the start.
 - Pressing select continues the game.
-## Start Screen:
+### Start Screen:
 - Using the left and right button on the gamepad allows the player to change the current gamemode
 - Pressing start starts the game.
-## Death Screen:
+### Death Screen:
 - Pressing start in the death screen send the player back to the start. 
 
 # Acknowledgements
