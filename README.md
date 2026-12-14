@@ -1,4 +1,4 @@
-# BaflKayu - Snake
+# Baflkayu - Snake
 Our version of Snake for Retro Console Programming
 Made by: Bas, Florian, Kaat and Sacha
 
