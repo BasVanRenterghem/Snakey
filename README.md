@@ -1,6 +1,10 @@
 # Baflkayu - Snake
 Our version of Snake for Retro Console Programming
-Made by: Bas, Florian, Kaat and Sacha
+Made by: 
+- Bas Van Renterghem
+- Kaat Verheyden
+- Florian Skodda
+- Sacha Gesquiere
 
 # Goal
 - Eat as many apples as you can, growing bigger in the process.
